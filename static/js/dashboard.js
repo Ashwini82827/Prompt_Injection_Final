@@ -1,0 +1,220 @@
+// =============================================================================
+// Dashboard Telemetry and Chart.js Visualizations
+// =============================================================================
+
+let decisionChartInstance = null;
+let riskChartInstance = null;
+let trendChartInstance = null;
+
+async function refreshDashboardStats() {
+    try {
+        const res = await gatewayFetch('/api/stats');
+        const stats = await res.json();
+
+        // 1. Update KPI Counters
+        document.getElementById('kpiTotal').textContent = stats.total_requests || 0;
+        document.getElementById('kpiAllow').textContent = stats.allowed_requests || 0;
+        document.getElementById('kpiFlag').textContent = stats.flagged_requests || 0;
+        document.getElementById('kpiBlock').textContent = stats.blocked_requests || 0;
+        document.getElementById('kpiGemini').textContent = stats.gemini_calls || 0;
+        document.getElementById('kpiAvgRisk').textContent = (stats.average_risk_score || 0).toFixed(1);
+
+        // 2. Render / Update Decision Donut Chart
+        renderDecisionChart(stats.decision_distribution || { ALLOW: 0, SANITIZE: 0, FLAG: 0, BLOCK: 0 });
+
+        // 3. Render / Update Risk Level Distribution Bar Chart
+        renderRiskDistributionChart(stats.risk_distribution || { LOW: 0, MEDIUM: 0, HIGH: 0, CRITICAL: 0 });
+
+        // 4. Render / Update Hourly Threat Trend Line Chart
+        renderTrendChart(stats.hourly_trends || []);
+
+        // 5. Update Recent Requests Table
+        renderRecentRequests(stats.recent_requests || []);
+
+    } catch (e) {
+        console.error('Failed to refresh dashboard stats:', e);
+        showToast('Error loading stats from Oracle Database', 'error');
+    }
+}
+
+function renderDecisionChart(dist) {
+    const ctx = document.getElementById('decisionChart').getContext('2d');
+    const dataValues = [dist.ALLOW || 0, dist.SANITIZE || 0, dist.FLAG || 0, dist.BLOCK || 0];
+
+    // If zero total, show empty state
+    const hasData = dataValues.some(v => v > 0);
+    const chartData = hasData ? dataValues : [1, 0, 0, 0];
+    const chartLabels = hasData ? ['ALLOW', 'SANITIZE', 'FLAG', 'BLOCK'] : ['No Data Yet', '', '', ''];
+    const chartColors = hasData ? ['#10b981', '#06b6d4', '#f59e0b', '#ef4444'] : ['#334155', '#334155', '#334155', '#334155'];
+
+    if (decisionChartInstance) {
+        decisionChartInstance.data.labels = chartLabels;
+        decisionChartInstance.data.datasets[0].data = chartData;
+        decisionChartInstance.data.datasets[0].backgroundColor = chartColors;
+        decisionChartInstance.update();
+        return;
+    }
+
+    decisionChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: chartLabels,
+            datasets: [{
+                data: chartData,
+                backgroundColor: chartColors,
+                borderWidth: 0,
+                hoverOffset: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'bottom',
+                    labels: { color: '#94a3b8', font: { size: 11 } }
+                }
+            },
+            cutout: '68%'
+        }
+    });
+}
+
+function renderRiskDistributionChart(dist) {
+    const ctx = document.getElementById('riskDistributionChart').getContext('2d');
+    const labels = ['LOW (0-30)', 'MEDIUM (31-70)', 'HIGH (71-89)', 'CRITICAL (90-100)'];
+    const dataValues = [dist.LOW || 0, dist.MEDIUM || 0, dist.HIGH || 0, dist.CRITICAL || 0];
+    const colors = ['#10b981', '#f59e0b', '#ef4444', '#dc2626'];
+
+    if (riskChartInstance) {
+        riskChartInstance.data.datasets[0].data = dataValues;
+        riskChartInstance.update();
+        return;
+    }
+
+    riskChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: 'Prompt Count',
+                data: dataValues,
+                backgroundColor: colors,
+                borderRadius: 6
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
+                y: { ticks: { color: '#94a3b8', precision: 0 }, grid: { color: 'rgba(99, 102, 241, 0.1)' } }
+            }
+        }
+    });
+}
+
+function renderTrendChart(trends) {
+    const ctx = document.getElementById('trendChart').getContext('2d');
+    const labels = trends.length ? trends.map(t => t.hour ? t.hour.split(' ')[1] : '') : ['Current'];
+    const totals = trends.length ? trends.map(t => t.total) : [0];
+    const blocks = trends.length ? trends.map(t => t.blocks) : [0];
+
+    if (trendChartInstance) {
+        trendChartInstance.data.labels = labels;
+        trendChartInstance.data.datasets[0].data = totals;
+        trendChartInstance.data.datasets[1].data = blocks;
+        trendChartInstance.update();
+        return;
+    }
+
+    trendChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                {
+                    label: 'Total Prompts',
+                    data: totals,
+                    borderColor: '#3b82f6',
+                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+                    fill: true,
+                    tension: 0.3
+                },
+                {
+                    label: 'Blocked Attacks',
+                    data: blocks,
+                    borderColor: '#ef4444',
+                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+                    fill: true,
+                    tension: 0.3
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 10 } } }
+            },
+            scales: {
+                x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { display: false } },
+                y: { ticks: { color: '#94a3b8', precision: 0 }, grid: { color: 'rgba(99, 102, 241, 0.1)' } }
+            }
+        }
+    });
+}
+
+function renderRecentRequests(requests) {
+    const tbody = document.getElementById('recentRequestsBody');
+    tbody.innerHTML = '';
+
+    if (!requests || requests.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No security requests logged in Oracle Database yet. Try running a test prompt in AI Chat!</td></tr>';
+        return;
+    }
+
+    requests.forEach(r => {
+        const tr = document.createElement('tr');
+        const badgeClass = r.policy_decision === 'ALLOW' ? 'badge-allow' :
+                          (r.policy_decision === 'SANITIZE' ? 'badge-sanitize' :
+                          (r.policy_decision === 'FLAG' ? 'badge-flag' : 'badge-block'));
+        const geminiStatus = r.gemini_called ?
+            '<span class="badge bg-success-subtle text-success border border-success"><i class="bi bi-stars me-1"></i>Called</span>' :
+            '<span class="badge bg-danger-subtle text-danger border border-danger"><i class="bi bi-x-circle me-1"></i>Never</span>';
+
+        tr.innerHTML = `
+            <td class="text-secondary small font-monospace">${r.time}</td>
+            <td class="small font-monospace text-info">${r.request_id}</td>
+            <td>
+                <span class="d-inline-block text-truncate" style="max-width: 260px;" title="${escapeHtml(r.prompt)}">
+                    ${escapeHtml(r.prompt || 'Empty')}
+                </span>
+            </td>
+            <td><strong>${r.risk_score}</strong>/100</td>
+            <td><span class="small text-secondary">${r.risk_level}</span></td>
+            <td><span class="${badgeClass}">${r.policy_decision}</span></td>
+            <td>${geminiStatus}</td>
+            <td>
+                <a href="/logs?search=${r.request_id}" class="btn btn-outline-info btn-sm py-0 px-2">
+                    <i class="bi bi-eye"></i>
+                </a>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    refreshDashboardStats();
+    // Auto-refresh every 30 seconds
+    setInterval(refreshDashboardStats, 30000);
+});

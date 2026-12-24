@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+
+{% block title %}Security Audit Logs - Prompt Injection Gateway{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-journal-text text-info me-2"></i>Security Audit Telemetry Logs</h2>
+            <p class="text-secondary small mb-0">Full audit trail of all prompt analysis requests persisted in Oracle Database (SECURITY_REQUESTS table)</p>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="/api/export/logs/csv" class="btn btn-outline-success btn-sm">
+                <i class="bi bi-file-earmark-spreadsheet me-1"></i> Export CSV
+            </a>
+            <a href="/api/export/logs/json" class="btn btn-outline-info btn-sm">
+                <i class="bi bi-filetype-json me-1"></i> Export JSON
+            </a>
+            <button class="btn btn-outline-danger btn-sm" onclick="openClearLogsModal()">
+                <i class="bi bi-trash me-1"></i> Clear Logs
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Search & Filtering Bar -->
+<div class="cyber-card p-3 mb-4">
+    <div class="row g-2 align-items-center">
+        <div class="col-md-4">
+            <div class="input-group input-group-sm">
+                <span class="input-group-text bg-dark border-secondary text-secondary"><i class="bi bi-search"></i></span>
+                <input type="text" id="logSearchInput" class="form-control" placeholder="Search prompt text or Request ID..." onkeyup="if(event.key==='Enter') loadLogs(1)">
+            </div>
+        </div>
+        <div class="col-md-3">
+            <select id="policyFilter" class="form-select form-select-sm" onchange="loadLogs(1)">
+                <option value="ALL">Policy: All Decisions</option>
+                <option value="ALLOW">ALLOW Only</option>
+                <option value="SANITIZE">SANITIZE Only</option>
+                <option value="FLAG">FLAG Only</option>
+                <option value="BLOCK">BLOCK Only</option>
+            </select>
+        </div>
+        <div class="col-md-3">
+            <select id="riskFilter" class="form-select form-select-sm" onchange="loadLogs(1)">
+                <option value="ALL">Risk Level: All Levels</option>
+                <option value="LOW">LOW Risk (0-30)</option>
+                <option value="MEDIUM">MEDIUM Risk (31-70)</option>
+                <option value="HIGH">HIGH Risk (71-89)</option>
+                <option value="CRITICAL">CRITICAL Risk (90-100)</option>
+            </select>
+        </div>
+        <div class="col-md-2 d-grid">
+            <button class="btn btn-cyber-primary btn-sm" onclick="loadLogs(1)">
+                <i class="bi bi-funnel me-1"></i> Filter
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Logs Table -->
+<div class="cyber-card mb-4">
+    <div class="table-responsive">
+        <table class="table table-cyber align-middle">
+            <thead>
+                <tr>
+                    <th>Timestamp</th>
+                    <th>Request ID</th>
+                    <th>Prompt Snippet</th>
+                    <th>Risk Score</th>
+                    <th>Risk Level</th>
+                    <th>Decision</th>
+                    <th>Sanitization</th>
+                    <th>Gemini Called</th>
+                    <th>Latency</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="logsTableBody">
+                <tr>
+                    <td colspan="10" class="text-center text-muted py-4">
+                        <div class="spinner-border spinner-border-sm text-info me-2"></div>
+                        Retrieving records from Oracle Database...
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Pagination Footer -->
+    <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="small text-secondary" id="paginationSummary">Showing 0 records</div>
+        <nav>
+            <ul class="pagination pagination-sm mb-0" id="paginationControls"></ul>
+        </nav>
+    </div>
+</div>
+
+<!-- Modal: Log Detail Inspection -->
+<div class="modal fade" id="logDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title"><i class="bi bi-shield-shaded text-info me-2"></i>Security Audit Record Inspection</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <div class="small text-muted">Request ID:</div>
+                        <div id="modalReqId" class="fw-bold font-monospace text-info">--</div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="small text-muted">Timestamp:</div>
+                        <div id="modalTimestamp" class="fw-bold">--</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="small text-muted">Risk Score:</div>
+                        <div id="modalRiskScore" class="fw-bold fs-5">--</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="small text-muted">Risk Level:</div>
+                        <div id="modalRiskLevel">--</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="small text-muted">Policy Decision:</div>
+                        <div id="modalDecision">--</div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="small text-muted">Gemini Called:</div>
+                        <div id="modalGeminiCalled">--</div>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="small fw-bold text-info mb-1">PROMPT CONTENT:</div>
+                    <pre id="modalPromptText" class="code-block"></pre>
+                </div>
+
+                <div class="mb-3">
+                    <div class="small fw-bold text-info mb-1">EXPLANATION:</div>
+                    <div id="modalExplanation" class="p-2 border rounded border-secondary bg-dark small"></div>
+                </div>
+
+                <div>
+                    <div class="small fw-bold text-info mb-1">TRIGGERED INDICATORS:</div>
+                    <ul id="modalTriggeredRules" class="list-group list-group-flush bg-dark small border rounded border-secondary"></ul>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Admin Clear Audit Logs Confirmation -->
+<div class="modal fade" id="clearLogsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content bg-dark text-light border-danger">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle me-2"></i>Clear Security Audit Logs</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-secondary">
+                    This permanently deletes all records from <code>SECURITY_REQUESTS</code> and <code>CHAT_HISTORY</code>.
+                    Administrator login is required. Type <code>CLEAR_AUDIT_LOGS</code> below to confirm:
+                </p>
+                <input type="text" id="clearLogsConfirmInput" class="form-control form-control-sm font-monospace" placeholder="CLEAR_AUDIT_LOGS">
+            </div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-danger btn-sm" onclick="confirmClearLogs()">Permanently Clear Logs</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/logs.js') }}"></script>
+{% endblock %}

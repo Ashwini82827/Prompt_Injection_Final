@@ -1,0 +1,561 @@
+{% extends "base.html" %}
+
+{% block title %}Gateway Settings & Notifications - Prompt Injection Gateway{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-gear-fill text-info me-2"></i>Gateway Settings, Notifications &amp; Diagnostics</h2>
+            <p class="text-secondary small mb-0">Inspect Oracle/Gemini connectivity, configure security thresholds, tool permissions, and SMTP alerting (persisted in Oracle DB; secrets are never exposed)</p>
+        </div>
+        <div>
+            <button class="btn btn-cyber-primary btn-sm" onclick="saveGatewaySettings()">
+                <span id="saveSettingsSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
+                <i class="bi bi-save me-1"></i> Save Configuration
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <!-- Left Column: Connections & Email Notifications -->
+    <div class="col-lg-6">
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-database text-warning me-2"></i>Oracle Database</span>
+                <span class="badge {% if oracle_connected %}bg-success{% else %}bg-danger{% endif %}">
+                    {% if oracle_connected %}CONNECTED{% else %}OFFLINE{% endif %}
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <div class="mb-2">
+                    <label class="form-label small text-muted">Host &amp; Port:</label>
+                    <input type="text" class="form-control form-control-sm" value="{{ safe_config.oracle_host }}:{{ safe_config.oracle_port }}" readonly>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small text-muted">Service Name / PDB:</label>
+                    <input type="text" class="form-control form-control-sm" value="{{ safe_config.oracle_service_name }}" readonly>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small text-muted">Oracle Username:</label>
+                    <input type="text" class="form-control form-control-sm" value="{{ safe_config.oracle_user }}" readonly>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small text-muted">Resolved Connection DSN:</label>
+                    <input type="text" id="oracleDsnDisplay" class="form-control form-control-sm font-monospace text-info" value="{{ safe_config.oracle_dsn }}" readonly>
+                </div>
+
+                <button class="btn btn-outline-warning btn-sm" onclick="testOracleConnection()">
+                    <span id="oracleTestSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
+                    <i class="bi bi-plug-fill me-1"></i> Test Oracle DB Connection
+                </button>
+                <div id="oracleTestResult" class="mt-3 p-2 rounded small d-none"></div>
+            </div>
+        </div>
+
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-stars text-info me-2"></i>Google Gemini LLM Integration</span>
+                <span class="badge {% if safe_config.gemini_api_key_set %}bg-success{% else %}bg-danger{% endif %}">
+                    {% if safe_config.gemini_api_key_set %}KEY SET{% else %}KEY NEEDED{% endif %}
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2 mb-2">
+                    <div class="col-md-7">
+                        <label class="form-label small text-muted" for="geminiModelInput">Active Model:</label>
+                        <input type="text" id="geminiModelInput" class="form-control form-control-sm" value="{{ safe_config.gemini_model }}">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small text-muted" for="geminiTimeoutInput">Timeout (ms):</label>
+                        <input type="number" id="geminiTimeoutInput" class="form-control form-control-sm" min="1000" max="120000" value="{{ safe_config.gemini_timeout_ms }}">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small text-muted">API Key Status (Masked):</label>
+                    <input type="text" class="form-control form-control-sm font-monospace" value="{{ safe_config.gemini_api_key_masked }}" readonly>
+                    <div class="form-text small text-secondary">API keys remain strictly inside <code>.env</code> and cannot be edited or exposed via UI.</div>
+                </div>
+
+                <button class="btn btn-outline-info btn-sm" onclick="testGeminiConnection()">
+                    <span id="geminiTestSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
+                    <i class="bi bi-broadcast me-1"></i> Test Gemini API Live Ping
+                </button>
+                <div id="geminiTestResult" class="mt-3 p-2 rounded small d-none"></div>
+            </div>
+        </div>
+
+        <!-- Email & SMTP Alert Notifications -->
+        <div class="cyber-card">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-envelope-exclamation text-info me-2"></i>Email &amp; Security Alert Notifications</span>
+                <span class="badge {% if safe_config.notifications_enabled %}bg-success{% else %}bg-secondary{% endif %}">
+                    {% if safe_config.notifications_enabled %}ENABLED{% else %}STANDBY{% endif %}
+                </span>
+            </div>
+            <div class="card-body p-3">
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="notificationsEnabledCheck" {% if safe_config.notifications_enabled %}checked{% endif %}>
+                    <label class="form-check-label small" for="notificationsEnabledCheck">Enable SMTP Email Alerts</label>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-md-8">
+                        <label class="form-label small text-muted" for="smtpHostInput">SMTP Host:</label>
+                        <input type="text" id="smtpHostInput" class="form-control form-control-sm" value="{{ safe_config.smtp_host }}" placeholder="smtp.gmail.com">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small text-muted" for="smtpPortInput">SMTP Port:</label>
+                        <input type="number" id="smtpPortInput" class="form-control form-control-sm" value="{{ safe_config.smtp_port }}">
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-md-6">
+                        <label class="form-label small text-muted" for="smtpUsernameInput">SMTP Username:</label>
+                        <input type="text" id="smtpUsernameInput" class="form-control form-control-sm" value="{{ safe_config.smtp_username }}" placeholder="alerts@example.com">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small text-muted" for="smtpFromEmailInput">From Email:</label>
+                        <input type="email" id="smtpFromEmailInput" class="form-control form-control-sm" value="{{ safe_config.smtp_from_email }}" placeholder="gateway@example.com">
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small text-muted" for="alertRecipientsInput">Alert Recipients (comma-separated):</label>
+                    <input type="text" id="alertRecipientsInput" class="form-control form-control-sm" value="{{ safe_config.alert_recipients }}" placeholder="secops@example.com">
+                </div>
+
+                <div class="d-flex flex-wrap gap-3 mb-3 small">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="smtpUseTlsCheck" {% if safe_config.smtp_use_tls %}checked{% endif %}>
+                        <label class="form-check-label" for="smtpUseTlsCheck">Use STARTTLS</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="notifyBlockCheck" {% if safe_config.notify_on_block %}checked{% endif %}>
+                        <label class="form-check-label" for="notifyBlockCheck">On BLOCK</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="notifyFlagCheck" {% if safe_config.notify_on_flag %}checked{% endif %}>
+                        <label class="form-check-label" for="notifyFlagCheck">On FLAG</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="notifyApprovalCheck" {% if safe_config.notify_on_approval %}checked{% endif %}>
+                        <label class="form-check-label" for="notifyApprovalCheck">On Approval Review</label>
+                    </div>
+                </div>
+
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-outline-info btn-sm" onclick="testSmtpConnection()">
+                        <i class="bi bi-envelope-check me-1"></i> Test SMTP Connection
+                    </button>
+                    <button class="btn btn-outline-primary btn-sm" onclick="sendTestAlert()">
+                        <i class="bi bi-send me-1"></i> Send Test Email
+                    </button>
+                </div>
+                <div id="smtpTestResult" class="mt-3 p-2 rounded small d-none"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Column: Policy Thresholds, Limits, Privacy & Tool Permissions -->
+    <div class="col-lg-6">
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header">
+                <i class="bi bi-shield-shaded text-success me-2"></i>Policy Engine Risk Thresholds (0 - 100)
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label small text-success fw-bold" for="thresholdAllowMax">ALLOW Max</label>
+                        <input type="number" id="thresholdAllowMax" class="form-control form-control-sm" min="0" max="90" value="{{ safe_config.threshold_allow_max }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small text-warning fw-bold" for="thresholdFlagMax">FLAG Max</label>
+                        <input type="number" id="thresholdFlagMax" class="form-control form-control-sm" min="1" max="99" value="{{ safe_config.threshold_flag_max }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small text-danger fw-bold" for="thresholdBlockMin">BLOCK Min</label>
+                        <input type="number" id="thresholdBlockMin" class="form-control form-control-sm" min="2" max="100" value="{{ safe_config.threshold_block_min }}">
+                    </div>
+                </div>
+
+                <div class="mb-3 p-2 border border-success border-opacity-25 rounded bg-success bg-opacity-10">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="text-success"><i class="bi bi-check-circle me-1"></i>ALLOW Policy Range:</strong>
+                        <span class="badge bg-success">0 &ndash; {{ safe_config.threshold_allow_max }}</span>
+                    </div>
+                    <div class="small text-secondary">Safe prompts forwarded directly to Gemini LLM.</div>
+                </div>
+
+                <div class="mb-3 p-2 border border-info border-opacity-25 rounded bg-info bg-opacity-10">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="text-info"><i class="bi bi-funnel-fill me-1"></i>SANITIZE Policy Action:</strong>
+                        <span class="badge badge-sanitize">Neutralize &amp; Re-verify</span>
+                    </div>
+                    <div class="small text-secondary">Stripable delimiters, zero-width chars, and homoglyphs are neutralized and re-evaluated before forwarding.</div>
+                </div>
+
+                <div class="mb-3 p-2 border border-warning border-opacity-25 rounded bg-warning bg-opacity-10">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="text-warning"><i class="bi bi-exclamation-triangle me-1"></i>FLAG Policy Range:</strong>
+                        <span class="badge bg-warning text-dark">{{ safe_config.threshold_allow_max + 1 }} &ndash; {{ safe_config.threshold_flag_max }}</span>
+                    </div>
+                    <div class="small text-secondary">Suspicious requests held in quarantine for administrator review in <code>/approvals</code>.</div>
+                </div>
+
+                <div class="mb-3 p-2 border border-danger border-opacity-25 rounded bg-danger bg-opacity-10">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="text-danger"><i class="bi bi-x-octagon me-1"></i>BLOCK Policy Range:</strong>
+                        <span class="badge bg-danger">{{ safe_config.threshold_block_min }} &ndash; 100</span>
+                    </div>
+                    <div class="small text-secondary">Rejected immediately. <strong>Gemini is never invoked.</strong></div>
+                </div>
+
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" id="autoApproveCheck" {% if safe_config.auto_approve_flagged %}checked{% endif %}>
+                    <label class="form-check-label small" for="autoApproveCheck">
+                        Auto-Approve Flagged Prompts with Security Warning
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header">
+                <i class="bi bi-eye-slash-fill text-primary me-2"></i>Privacy, Limits &amp; Guarded Tool Permissions
+            </div>
+            <div class="card-body p-3">
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="privacyLogCheck" {% if safe_config.privacy_log_full_prompt %}checked{% endif %}>
+                    <label class="form-check-label small" for="privacyLogCheck">
+                        Log Full Prompt Text in Oracle DB (disable to store SHA-256 hashes only)
+                    </label>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label small text-muted" for="rateLimitInput">Rate Limit (req / min):</label>
+                        <input type="number" id="rateLimitInput" class="form-control form-control-sm" min="1" max="10000" value="{{ safe_config.rate_limit_per_minute }}">
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small text-muted" for="maxUploadMbInput">Max Upload Size (MB):</label>
+                        <input type="number" id="maxUploadMbInput" class="form-control form-control-sm" min="1" max="64" value="{{ safe_config.max_upload_size_mb }}">
+                    </div>
+                </div>
+
+                <hr class="border-secondary">
+                <div class="small fw-bold text-info mb-2">Guarded AI Tool Permissions:</div>
+                <div class="row g-2 small">
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolsEnabledCheck" {% if safe_config.tools_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="toolsEnabledCheck">Master Tools Switch</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolRequireApprovalCheck" {% if safe_config.tool_require_approval %}checked{% endif %}>
+                            <label class="form-check-label" for="toolRequireApprovalCheck">Require Approval Gate</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolWebSearchCheck" {% if safe_config.tool_web_search_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="toolWebSearchCheck">Web Search</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolOracleReadonlyCheck" {% if safe_config.tool_oracle_readonly_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="toolOracleReadonlyCheck">Oracle Read-Only</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolExternalApiCheck" {% if safe_config.tool_external_api_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="toolExternalApiCheck">Allowlisted API</label>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="toolCodeAnalysisCheck" {% if safe_config.tool_code_analysis_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="toolCodeAnalysisCheck">Static Code AST</label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Admin Password Rotation & RBAC Users -->
+        <div class="cyber-card">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-people-fill text-warning me-2"></i>RBAC Users &amp; Password Security</span>
+                <span class="badge {% if is_admin %}bg-success{% else %}bg-secondary{% endif %}">{% if is_admin %}ADMIN SESSION{% else %}LOCKED{% endif %}</span>
+            </div>
+            <div class="card-body p-3">
+                <div class="mb-3">
+                    <div class="small fw-bold text-info mb-2">Rotate Admin Password (PBKDF2-SHA256 in Oracle)</div>
+                    <div class="row g-2">
+                        <div class="col-md-5">
+                            <input type="password" id="currentAdminPwdInput" class="form-control form-control-sm" placeholder="Current password">
+                        </div>
+                        <div class="col-md-5">
+                            <input type="password" id="newAdminPwdInput" class="form-control form-control-sm" placeholder="New password (min 8 chars)">
+                        </div>
+                        <div class="col-md-2 d-grid">
+                            <button class="btn btn-outline-warning btn-sm" onclick="rotateAdminPassword()">Update</button>
+                        </div>
+                    </div>
+                </div>
+
+                <hr class="border-secondary">
+                <div class="small fw-bold text-info mb-2">Create RBAC Account (<code>GATEWAY_USERS</code>)</div>
+                <div class="row g-2 mb-3">
+                    <div class="col-md-4">
+                        <input type="text" id="newRbacUserInput" class="form-control form-control-sm" placeholder="Username">
+                    </div>
+                    <div class="col-md-4">
+                        <input type="password" id="newRbacPassInput" class="form-control form-control-sm" placeholder="Password">
+                    </div>
+                    <div class="col-md-2">
+                        <select id="newRbacRoleSelect" class="form-select form-select-sm">
+                            <option value="ANALYST">ANALYST</option>
+                            <option value="VIEWER">VIEWER</option>
+                            <option value="ADMIN">ADMIN</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2 d-grid">
+                        <button class="btn btn-outline-info btn-sm" onclick="createRbacUser()">Add</button>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-cyber table-sm align-middle mb-0">
+                        <thead><tr><th>Username</th><th>Role</th><th>Active</th><th>Created</th></tr></thead>
+                        <tbody id="rbacUsersTableBody">
+                            <tr><td colspan="4" class="text-center text-muted small">Sign in as Admin to inspect users.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    async function saveGatewaySettings() {
+        const sp = document.getElementById('saveSettingsSpinner');
+        sp.classList.remove('d-none');
+
+        const payload = {
+            threshold_allow_max: parseInt(document.getElementById('thresholdAllowMax').value, 10),
+            threshold_flag_max: parseInt(document.getElementById('thresholdFlagMax').value, 10),
+            threshold_block_min: parseInt(document.getElementById('thresholdBlockMin').value, 10),
+            rate_limit_per_minute: parseInt(document.getElementById('rateLimitInput').value, 10),
+            max_upload_size_mb: parseInt(document.getElementById('maxUploadMbInput').value, 10),
+            gemini_model: document.getElementById('geminiModelInput').value.trim(),
+            gemini_timeout_ms: parseInt(document.getElementById('geminiTimeoutInput').value, 10),
+            auto_approve_flagged: document.getElementById('autoApproveCheck').checked,
+            privacy_log_full_prompt: document.getElementById('privacyLogCheck').checked,
+            tools_enabled: document.getElementById('toolsEnabledCheck').checked,
+            tool_require_approval: document.getElementById('toolRequireApprovalCheck').checked,
+            tool_web_search_enabled: document.getElementById('toolWebSearchCheck').checked,
+            tool_oracle_readonly_enabled: document.getElementById('toolOracleReadonlyCheck').checked,
+            tool_external_api_enabled: document.getElementById('toolExternalApiCheck').checked,
+            tool_code_analysis_enabled: document.getElementById('toolCodeAnalysisCheck').checked,
+            notifications_enabled: document.getElementById('notificationsEnabledCheck').checked,
+            smtp_host: document.getElementById('smtpHostInput').value.trim(),
+            smtp_port: parseInt(document.getElementById('smtpPortInput').value || '587', 10),
+            smtp_use_tls: document.getElementById('smtpUseTlsCheck').checked,
+            smtp_username: document.getElementById('smtpUsernameInput').value.trim(),
+            smtp_from_email: document.getElementById('smtpFromEmailInput').value.trim(),
+            alert_recipients: document.getElementById('alertRecipientsInput').value.trim(),
+            notify_on_block: document.getElementById('notifyBlockCheck').checked,
+            notify_on_flag: document.getElementById('notifyFlagCheck').checked,
+            notify_on_approval: document.getElementById('notifyApprovalCheck').checked
+        };
+
+        try {
+            const res = await gatewayFetch('/api/settings', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok && data.status === 'SUCCESS') {
+                showToast('Settings saved and applied cleanly.', 'success');
+            } else {
+                showToast(data.message || data.error || 'Failed to save settings (Admin login required).', 'error');
+            }
+        } catch (e) {
+            showToast('Save error: ' + e.message, 'error');
+        } finally {
+            sp.classList.add('d-none');
+        }
+    }
+
+    async function testOracleConnection() {
+        const btn = document.getElementById('oracleTestSpinner');
+        const resBox = document.getElementById('oracleTestResult');
+        btn.classList.remove('d-none');
+        resBox.classList.add('d-none');
+
+        try {
+            const res = await gatewayFetch('/api/test/oracle', { method: 'POST' });
+            const data = await res.json();
+            btn.classList.add('d-none');
+            resBox.classList.remove('d-none');
+
+            if (data.connected) {
+                resBox.className = 'mt-3 p-2 rounded small bg-success bg-opacity-25 text-success border border-success';
+                resBox.innerHTML = `<strong><i class="bi bi-check-circle me-1"></i>Connected!</strong> ${data.message}<br><span class="text-secondary">${data.version}</span>`;
+            } else {
+                resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+                resBox.innerHTML = `<strong><i class="bi bi-x-circle me-1"></i>Error:</strong> ${data.message}`;
+            }
+        } catch (e) {
+            btn.classList.add('d-none');
+            resBox.classList.remove('d-none');
+            resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+            resBox.innerHTML = `<strong>Request Failed:</strong> ${e.message}`;
+        }
+    }
+
+    async function testGeminiConnection() {
+        const btn = document.getElementById('geminiTestSpinner');
+        const resBox = document.getElementById('geminiTestResult');
+        btn.classList.remove('d-none');
+        resBox.classList.add('d-none');
+
+        try {
+            const res = await gatewayFetch('/api/test/gemini', { method: 'POST' });
+            const data = await res.json();
+            btn.classList.add('d-none');
+            resBox.classList.remove('d-none');
+
+            if (data.connected) {
+                resBox.className = 'mt-3 p-2 rounded small bg-success bg-opacity-25 text-success border border-success';
+                resBox.innerHTML = `<strong><i class="bi bi-check-circle me-1"></i>Connected!</strong> ${data.message}`;
+            } else {
+                resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+                resBox.innerHTML = `<strong><i class="bi bi-x-circle me-1"></i>Error:</strong> ${data.message}`;
+            }
+        } catch (e) {
+            btn.classList.add('d-none');
+            resBox.classList.remove('d-none');
+            resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+            resBox.innerHTML = `<strong>Request Failed:</strong> ${e.message}`;
+        }
+    }
+
+    async function testSmtpConnection() {
+        const resBox = document.getElementById('smtpTestResult');
+        resBox.classList.add('d-none');
+        try {
+            const res = await gatewayFetch('/api/notifications/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'connection' })
+            });
+            const data = await res.json();
+            resBox.classList.remove('d-none');
+            resBox.className = `mt-3 p-2 rounded small border ${data.connected ? 'bg-success bg-opacity-25 text-success border-success' : 'bg-danger bg-opacity-25 text-danger border-danger'}`;
+            resBox.textContent = data.message || data.error || 'Done.';
+        } catch (e) {
+            resBox.classList.remove('d-none');
+            resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+            resBox.textContent = e.message;
+        }
+    }
+
+    async function sendTestAlert() {
+        const resBox = document.getElementById('smtpTestResult');
+        const recipient = document.getElementById('alertRecipientsInput').value.split(',')[0].trim();
+        resBox.classList.add('d-none');
+        try {
+            const res = await gatewayFetch('/api/notifications/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ mode: 'send', recipient })
+            });
+            const data = await res.json();
+            resBox.classList.remove('d-none');
+            resBox.className = `mt-3 p-2 rounded small border ${data.sent ? 'bg-success bg-opacity-25 text-success border-success' : 'bg-danger bg-opacity-25 text-danger border-danger'}`;
+            resBox.textContent = data.message || data.error || 'Done.';
+        } catch (e) {
+            resBox.classList.remove('d-none');
+            resBox.className = 'mt-3 p-2 rounded small bg-danger bg-opacity-25 text-danger border border-danger';
+            resBox.textContent = e.message;
+        }
+    }
+
+    const IS_ADMIN_SETTINGS = {{ 'true' if is_admin else 'false' }};
+
+    async function loadRbacUsers() {
+        const tbody = document.getElementById('rbacUsersTableBody');
+        if (!tbody || !IS_ADMIN_SETTINGS) return;
+        try {
+            const res = await gatewayFetch('/api/auth/users');
+            if (!res.ok) return;
+            const data = await res.json();
+            const users = data.users || [];
+            tbody.innerHTML = users.length === 0
+                ? '<tr><td colspan="4" class="text-center text-muted small">No users seeded.</td></tr>'
+                : users.map(u => `<tr><td class="font-monospace small text-info">${u.username}</td><td><span class="badge bg-dark border border-secondary">${u.role}</span></td><td>${u.is_active ? 'Yes' : 'No'}</td><td class="small text-muted">${u.created_at}</td></tr>`).join('');
+        } catch (e) {
+            console.debug('RBAC load skipped:', e);
+        }
+    }
+
+    async function rotateAdminPassword() {
+        const current_password = document.getElementById('currentAdminPwdInput').value;
+        const new_password = document.getElementById('newAdminPwdInput').value;
+        try {
+            const res = await gatewayFetch('/api/auth/change-password', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ current_password, new_password })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                document.getElementById('currentAdminPwdInput').value = '';
+                document.getElementById('newAdminPwdInput').value = '';
+                showToast('Administrator password updated cleanly.', 'success');
+            } else {
+                showToast(data.error || data.message || 'Password rotation failed.', 'error');
+            }
+        } catch (e) {
+            showToast('Error: ' + e.message, 'error');
+        }
+    }
+
+    async function createRbacUser() {
+        const username = document.getElementById('newRbacUserInput').value.trim();
+        const password = document.getElementById('newRbacPassInput').value;
+        const role = document.getElementById('newRbacRoleSelect').value;
+        try {
+            const res = await gatewayFetch('/api/auth/users', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password, role })
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                document.getElementById('newRbacUserInput').value = '';
+                document.getElementById('newRbacPassInput').value = '';
+                showToast(`Created ${data.role} user '${data.username}'.`, 'success');
+                loadRbacUsers();
+            } else {
+                showToast(data.error || data.message || 'Could not create user.', 'error');
+            }
+        } catch (e) {
+            showToast('Error: ' + e.message, 'error');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', loadRbacUsers);
+</script>
+{% endblock %}

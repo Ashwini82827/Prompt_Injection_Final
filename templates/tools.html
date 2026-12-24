@@ -1,0 +1,220 @@
+{% extends "base.html" %}
+
+{% block title %}Guarded AI Tools Workbench - Prompt Injection Gateway{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-tools text-info me-2"></i>Guarded AI Tools Workbench</h2>
+            <p class="text-secondary small mb-0">Policy-gated execution with SSRF defense, allowlisted parameterized Oracle queries, static AST inspection, and output injection scanning.</p>
+        </div>
+        <button class="btn btn-outline-info btn-sm" onclick="refreshToolsPage()">
+            <i class="bi bi-arrow-clockwise me-1"></i> Refresh Tools &amp; Logs
+        </button>
+    </div>
+</div>
+
+{% if not is_admin %}
+<div class="alert alert-warning d-flex justify-content-between align-items-center">
+    <span><i class="bi bi-shield-lock me-2"></i>Administrator login is required to execute guarded AI tools or inspect execution audit logs.</span>
+    <button class="btn btn-warning btn-sm fw-bold" data-bs-toggle="modal" data-bs-target="#adminLoginModal">Admin Login</button>
+</div>
+{% endif %}
+
+<div class="row g-4 mb-4">
+    <!-- Left: Tool Execution Form -->
+    <div class="col-lg-5">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header"><i class="bi bi-play-btn text-success me-2"></i>Invoke Guarded Tool</div>
+            <div class="card-body p-3">
+                <div class="mb-3">
+                    <label class="form-label small text-muted" for="toolSelect">Select Guarded Tool:</label>
+                    <select id="toolSelect" class="form-select form-select-sm" onchange="updateToolFormFields()">
+                        <option value="web_search">Web Search (Guarded)</option>
+                        <option value="oracle_readonly">Oracle Read-Only Summary</option>
+                        <option value="external_api">Allowlisted External API (HTTPS GET)</option>
+                        <option value="code_analysis">Static Python AST Analysis (Non-Executing)</option>
+                    </select>
+                </div>
+
+                <div id="fieldWebSearch" class="mb-3">
+                    <label class="form-label small text-muted" for="toolQueryInput">Search Query:</label>
+                    <input type="text" id="toolQueryInput" class="form-control form-control-sm" placeholder="e.g. Prompt injection defense">
+                </div>
+
+                <div id="fieldOracleReadonly" class="mb-3 d-none">
+                    <label class="form-label small text-muted" for="oracleTemplateSelect">Allowlisted Read-Only Template:</label>
+                    <select id="oracleTemplateSelect" class="form-select form-select-sm">
+                        <option value="decision_counts">decision_counts</option>
+                        <option value="high_risk_requests">high_risk_requests</option>
+                        <option value="rules_summary">rules_summary</option>
+                        <option value="recent_requests">recent_requests</option>
+                    </select>
+                </div>
+
+                <div id="fieldExternalApi" class="mb-3 d-none">
+                    <label class="form-label small text-muted" for="externalApiUrlInput">Allowlisted HTTPS URL:</label>
+                    <input type="url" id="externalApiUrlInput" class="form-control form-control-sm" placeholder="https://api.github.com/zen">
+                </div>
+
+                <div id="fieldCodeAnalysis" class="mb-3 d-none">
+                    <label class="form-label small text-muted" for="codeSnippetInput">Python Code Snippet (AST Parse Only):</label>
+                    <textarea id="codeSnippetInput" rows="4" class="form-control form-control-sm font-monospace" placeholder="def add(a, b):&#10;    return a + b"></textarea>
+                </div>
+
+                <div class="form-check mb-3 small">
+                    <input class="form-check-input" type="checkbox" id="toolApprovedCheck">
+                    <label class="form-check-label" for="toolApprovedCheck">Confirm explicit administrator execution approval (required for Oracle/API tools)</label>
+                </div>
+
+                <button class="btn btn-cyber-primary btn-sm w-100" onclick="runSelectedTool()">
+                    <i class="bi bi-shield-check me-1"></i> Execute Through Security Gate
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right: Tool Output & Registered Permissions -->
+    <div class="col-lg-7">
+        <div class="cyber-card mb-4">
+            <div class="cyber-card-header"><i class="bi bi-list-check text-info me-2"></i>Registered Tool Policies</div>
+            <div class="table-responsive">
+                <table class="table table-cyber align-middle mb-0">
+                    <thead>
+                        <tr><th>Tool</th><th>Status</th><th>Approval Gate</th><th>Description</th></tr>
+                    </thead>
+                    <tbody id="registeredToolsBody">
+                        <tr><td colspan="4" class="text-center text-muted py-3">Loading tools...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="cyber-card">
+            <div class="cyber-card-header"><i class="bi bi-terminal text-warning me-2"></i>Execution Result</div>
+            <div class="card-body p-3">
+                <pre id="toolResultOutput" class="code-block mb-0" style="min-height: 120px; white-space: pre-wrap;">Select a tool and submit to view policy check &amp; result.</pre>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Tool Execution Logs -->
+<div class="cyber-card">
+    <div class="cyber-card-header"><i class="bi bi-journal-code text-info me-2"></i>Tool Execution Audit Logs</div>
+    <div class="table-responsive">
+        <table class="table table-cyber align-middle">
+            <thead>
+                <tr><th>Execution ID</th><th>Time</th><th>Tool</th><th>Status</th><th>Policy</th><th>Latency</th><th>Summary</th></tr>
+            </thead>
+            <tbody id="toolLogsBody">
+                <tr><td colspan="7" class="text-center text-muted py-3">Loading tool audit trail...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    const IS_ADMIN_SESSION = {{ 'true' if is_admin else 'false' }};
+
+    function updateToolFormFields() {
+        const selected = document.getElementById('toolSelect').value;
+        document.getElementById('fieldWebSearch').classList.toggle('d-none', selected !== 'web_search');
+        document.getElementById('fieldOracleReadonly').classList.toggle('d-none', selected !== 'oracle_readonly');
+        document.getElementById('fieldExternalApi').classList.toggle('d-none', selected !== 'external_api');
+        document.getElementById('fieldCodeAnalysis').classList.toggle('d-none', selected !== 'code_analysis');
+    }
+
+    async function loadToolsList() {
+        const res = await gatewayFetch('/api/tools');
+        const data = await res.json();
+        const tbody = document.getElementById('registeredToolsBody');
+        tbody.innerHTML = '';
+        (data.tools || []).forEach(t => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td class="font-monospace small text-info">${t.name}</td>
+                <td><span class="badge ${t.enabled ? 'bg-success' : 'bg-danger'}">${t.enabled ? 'Enabled' : 'Disabled'}</span></td>
+                <td><span class="badge ${t.requires_approval ? 'bg-warning text-dark' : 'bg-secondary'}">${t.requires_approval ? 'Required' : 'Standard'}</span></td>
+                <td class="small text-secondary">${t.description}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    async function loadToolLogs() {
+        const tbody = document.getElementById('toolLogsBody');
+        if (!IS_ADMIN_SESSION) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-warning py-3">Admin login required to view tool execution audit logs.</td></tr>';
+            return;
+        }
+        const res = await gatewayFetch('/api/tools/logs');
+        if (!res.ok) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-warning py-3">Admin login required to view tool execution audit logs.</td></tr>';
+            return;
+        }
+        const data = await res.json();
+        const logs = data.logs || [];
+        tbody.innerHTML = '';
+        if (logs.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-3">No tool executions recorded yet.</td></tr>';
+            return;
+        }
+        logs.forEach(l => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td class="font-monospace small text-info">${l.execution_id}</td>
+                <td class="small text-secondary">${l.timestamp}</td>
+                <td class="small">${l.tool_name}</td>
+                <td><span class="badge bg-dark border border-secondary">${l.status}</span></td>
+                <td><span class="badge ${l.policy_decision === 'ALLOW' ? 'bg-success' : 'bg-danger'}">${l.policy_decision}</span></td>
+                <td class="small text-muted">${l.execution_time_ms} ms</td>
+                <td class="small text-truncate" style="max-width: 240px;">${l.output_summary || ''}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    async function runSelectedTool() {
+        const toolName = document.getElementById('toolSelect').value;
+        const approved = document.getElementById('toolApprovedCheck').checked;
+        let params = {};
+        if (toolName === 'web_search') {
+            params = { query: document.getElementById('toolQueryInput').value.trim() };
+        } else if (toolName === 'oracle_readonly') {
+            params = { template: document.getElementById('oracleTemplateSelect').value, limit: 10 };
+        } else if (toolName === 'external_api') {
+            params = { url: document.getElementById('externalApiUrlInput').value.trim() };
+        } else if (toolName === 'code_analysis') {
+            params = { code: document.getElementById('codeSnippetInput').value };
+        }
+
+        try {
+            const res = await gatewayFetch('/api/tools/run', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tool_name: toolName, params, approved })
+            });
+            const data = await res.json();
+            document.getElementById('toolResultOutput').textContent = JSON.stringify(data, null, 2);
+            showToast(res.ok ? `Tool '${toolName}' completed.` : (data.error || 'Tool blocked or rejected.'), res.ok ? 'success' : 'error');
+            loadToolLogs();
+        } catch (e) {
+            document.getElementById('toolResultOutput').textContent = e.message;
+        }
+    }
+
+    function refreshToolsPage() {
+        loadToolsList();
+        loadToolLogs();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        updateToolFormFields();
+        refreshToolsPage();
+    });
+</script>
+{% endblock %}

@@ -1,0 +1,8 @@
+# Optional ML dependencies for Layer 3 fine-tuned DistilBERT / ONNX inference
+# CPU-only PyTorch wheel index example:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+transformers>=4.46.0
+datasets>=3.0.0
+scikit-learn>=1.5.0
+torch>=2.5.0
+onnxruntime>=1.20.0

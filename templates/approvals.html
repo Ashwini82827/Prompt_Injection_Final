@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+
+{% block title %}Administrator Approval Queue - Prompt Injection Gateway{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div>
+            <h2 class="fw-bold mb-1"><i class="bi bi-check2-square text-warning me-2"></i>Flagged Request Approval Queue</h2>
+            <p class="text-secondary small mb-0">Quarantined <code>FLAG</code> prompts require administrator review and undergo mandatory fresh policy re-evaluation before Gemini forwarding.</p>
+        </div>
+        <div class="d-flex gap-2">
+            <select id="approvalStatusFilter" class="form-select form-select-sm" onchange="loadApprovals()">
+                <option value="ALL">All Queue &amp; History</option>
+                <option value="PENDING">Pending Review Only</option>
+                <option value="HISTORY">Reviewed History Only</option>
+            </select>
+            <button class="btn btn-outline-info btn-sm" onclick="loadApprovals()">
+                <i class="bi bi-arrow-clockwise me-1"></i> Refresh
+            </button>
+        </div>
+    </div>
+</div>
+
+{% if not is_admin %}
+<div class="alert alert-warning d-flex justify-content-between align-items-center">
+    <span><i class="bi bi-shield-lock me-2"></i>Administrator login is required to view pending review actions, approve, or reject quarantined requests.</span>
+    <button class="btn btn-warning btn-sm fw-bold" data-bs-toggle="modal" data-bs-target="#adminLoginModal">Admin Login</button>
+</div>
+{% endif %}
+
+<div class="cyber-card mb-4">
+    <div class="cyber-card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-hourglass-split text-warning me-2"></i>Quarantined Requests</span>
+        <span class="badge bg-secondary" id="approvalsCountBadge">0 Items</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-cyber align-middle">
+            <thead>
+                <tr>
+                    <th>Request ID</th>
+                    <th>Timestamp</th>
+                    <th>Prompt Snippet</th>
+                    <th>Risk Score</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="approvalsTableBody">
+                <tr><td colspan="6" class="text-center text-muted py-4">Loading flagged queue...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div id="approvalOutcomeBox" class="cyber-card mb-4 d-none">
+    <div class="cyber-card-header"><i class="bi bi-stars text-info me-2"></i>Review Result &amp; Re-Evaluation Telemetry</div>
+    <div class="card-body p-3">
+        <pre id="approvalOutcomeContent" class="code-block mb-0" style="white-space: pre-wrap;"></pre>
+    </div>
+</div>
+
+<div class="cyber-card">
+    <div class="cyber-card-header"><i class="bi bi-person-badge text-info me-2"></i>Reviewer Attribution Audit Log (APPROVAL_AUDIT)</div>
+    <div class="table-responsive">
+        <table class="table table-cyber align-middle mb-0">
+            <thead>
+                <tr><th>Request ID</th><th>Action</th><th>Reviewed By</th><th>Re-Evaluation</th><th>Notes</th><th>Reviewed At</th></tr>
+            </thead>
+            <tbody id="approvalAuditTableBody">
+                <tr><td colspan="6" class="text-center text-muted py-3">No reviewer audit records yet.</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    const IS_ADMIN_SESSION = {{ 'true' if is_admin else 'false' }};
+
+    async function loadApprovals() {
+        const status = document.getElementById('approvalStatusFilter').value;
+        const tbody = document.getElementById('approvalsTableBody');
+        if (!IS_ADMIN_SESSION) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center text-warning py-4">Sign in as Administrator to load quarantined requests and approval history.</td></tr>';
+            return;
+        }
+        try {
+            const res = await gatewayFetch(`/api/approvals?status=${encodeURIComponent(status)}`);
+            const data = await res.json();
+            if (!res.ok) {
+                tbody.innerHTML = `<tr><td colspan="6" class="text-center text-warning py-4">${escapeHtml(data.message || data.error || 'Admin authentication required.')}</td></tr>`;
+                return;
+            }
+
+            const items = data.items || [];
+            document.getElementById('approvalsCountBadge').textContent = `${data.total_records || items.length} Items`;
+            tbody.innerHTML = '';
+
+            if (items.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">No quarantined requests matching filter.</td></tr>';
+                return;
+            }
+
+            items.forEach(item => {
+                const tr = document.createElement('tr');
+                const badge = item.approval_state === 'PENDING' ? '<span class="badge bg-warning text-dark">PENDING</span>' :
+                              (item.approval_state === 'APPROVED' ? '<span class="badge bg-success">APPROVED</span>' :
+                               '<span class="badge bg-danger">REJECTED</span>');
+
+                const actionsHtml = item.approval_state === 'PENDING'
+                    ? `<div class="d-flex gap-2">
+                           <button class="btn btn-success btn-sm" onclick="approveRequest('${item.request_id}')"><i class="bi bi-check-lg me-1"></i>Approve</button>
+                           <button class="btn btn-outline-danger btn-sm" onclick="rejectRequest('${item.request_id}')"><i class="bi bi-x-lg me-1"></i>Reject</button>
+                       </div>`
+                    : `<span class="small text-secondary">${escapeHtml(item.response_status || item.policy_decision)}</span>`;
+
+                tr.innerHTML = `
+                    <td class="font-monospace small text-info">${escapeHtml(item.request_id)}</td>
+                    <td class="small text-secondary">${escapeHtml(item.timestamp)}</td>
+                    <td><span class="d-inline-block text-truncate" style="max-width: 260px;" title="${escapeHtml(item.prompt_snippet)}">${escapeHtml(item.prompt_snippet)}</span></td>
+                    <td><strong>${item.risk_score}</strong>/100</td>
+                    <td>${badge}</td>
+                    <td>${actionsHtml}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            renderAuditHistory(data.audit_history || []);
+        } catch (e) {
+            tbody.innerHTML = `<tr><td colspan="6" class="text-center text-danger py-4">Error loading queue: ${escapeHtml(e.message)}</td></tr>`;
+        }
+    }
+
+    function renderAuditHistory(auditRows) {
+        const auditBody = document.getElementById('approvalAuditTableBody');
+        if (!auditBody) return;
+        if (!auditRows || auditRows.length === 0) {
+            auditBody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No reviewer audit records yet.</td></tr>';
+            return;
+        }
+        auditBody.innerHTML = '';
+        auditRows.forEach(a => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td class="font-monospace small text-info">${escapeHtml(a.request_id)}</td>
+                <td><span class="badge ${a.action === 'APPROVED' ? 'bg-success' : 'bg-danger'}">${escapeHtml(a.action)}</span></td>
+                <td class="small fw-bold">${escapeHtml(a.reviewed_by)}</td>
+                <td class="small">${escapeHtml(a.reeval_decision || '-')} ${a.reeval_score != null ? `(${a.reeval_score}/100)` : ''}</td>
+                <td class="small text-secondary">${escapeHtml(a.review_notes || '')}</td>
+                <td class="small text-muted">${escapeHtml(a.reviewed_at || '')}</td>
+            `;
+            auditBody.appendChild(tr);
+        });
+    }
+
+    async function approveRequest(requestId) {
+        try {
+            const res = await gatewayFetch('/api/approve', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ request_id: requestId })
+            });
+            const data = await res.json();
+            const box = document.getElementById('approvalOutcomeBox');
+            const content = document.getElementById('approvalOutcomeContent');
+            box.classList.remove('d-none');
+            content.textContent = JSON.stringify(data, null, 2);
+
+            if (res.ok && data.status === 'APPROVED') {
+                showToast(`Request ${requestId} approved after fresh security check.`, 'success');
+                loadApprovals();
+            } else {
+                showToast(data.error || 'Approval rejected.', 'error');
+            }
+        } catch (e) {
+            showToast('Approval request failed: ' + e.message, 'error');
+        }
+    }
+
+    async function rejectRequest(requestId) {
+        try {
+            const res = await gatewayFetch('/api/reject', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ request_id: requestId, reason: 'Rejected via admin queue review' })
+            });
+            const data = await res.json();
+            if (res.ok && data.status === 'REJECTED') {
+                showToast(`Request ${requestId} permanently rejected.`, 'info');
+                loadApprovals();
+            } else {
+                showToast(data.error || 'Failed to reject request.', 'error');
+            }
+        } catch (e) {
+            showToast('Reject error: ' + e.message, 'error');
+        }
+    }
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text || '';
+        return div.innerHTML;
+    }
+
+    document.addEventListener('DOMContentLoaded', loadApprovals);
+</script>
+{% endblock %}
