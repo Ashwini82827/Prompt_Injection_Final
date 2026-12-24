@@ -447,6 +447,17 @@ def gateway_endpoint():
         "triggered_indicators": decision.triggered_indicators,
         "sanitization_applied": decision.sanitization_applied,
         "sanitized_prompt": decision.sanitized_prompt,
+        "breakdown": decision.risk_result.score_breakdown,
+        "details": {
+            "char_count": decision.preprocessor_result.char_count,
+            "is_obfuscated": decision.preprocessor_result.is_obfuscated,
+            "layer1_rule_hits": len(decision.detection_result.layer1_matches),
+            "layer2_structural_score": decision.detection_result.layer2_score,
+            "layer3_ml_score": decision.detection_result.layer3_ml_score,
+            "layer4_intent": decision.detection_result.layer4_intent,
+            "layer4_is_educational": decision.detection_result.layer4_is_educational,
+            "ai_analysis": decision.ai_analysis_result,
+        },
         "tool_result": tool_context_result,
         "execution_time_ms": execution_time_ms
     })
