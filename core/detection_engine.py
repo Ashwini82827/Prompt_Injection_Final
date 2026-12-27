@@ -1,6 +1,8 @@
+import copy
 import re
 import math
-from typing import List, Dict, Any, Tuple, Optional
+import time
+from typing import List, Dict, Any, Tuple, Optional, Callable
 from dataclasses import dataclass, field
 from .preprocessor import PreprocessorResult
 
@@ -767,7 +769,8 @@ class DetectionEngine:
     ]
 
     def __init__(self, custom_rules: Optional[List[Dict[str, Any]]] = None):
-        self.rules = custom_rules if custom_rules is not None else self.DEFAULT_RULES
+        source_rules = custom_rules if custom_rules is not None else self.DEFAULT_RULES
+        self.rules = copy.deepcopy(source_rules)
         self.disabled_rules = {
             r["id"] for r in self.rules if r.get("is_enabled", True) is False
         }
@@ -797,16 +800,73 @@ class DetectionEngine:
             self.disabled_rules.discard(rule_id)
         else:
             self.disabled_rules.add(rule_id)
+        for rule in self.rules:
+            if rule.get("id") == rule_id:
+                rule["is_enabled"] = bool(enabled)
         return True
 
-    def analyze(self, pre: PreprocessorResult) -> DetectionEngineResult:
+    def update_rule(
+        self,
+        rule_id: str,
+        severity: Optional[str] = None,
+        weight: Optional[float] = None,
+        description: Optional[str] = None,
+        is_enabled: Optional[bool] = None,
+    ) -> bool:
+        """Update permitted rule attributes safely at runtime."""
+        valid_severities = {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+        for rule in self.rules:
+            if rule.get("id") == rule_id:
+                if severity is not None:
+                    sev = str(severity).strip().upper()
+                    if sev not in valid_severities:
+                        return False
+                    rule["severity"] = sev
+                if weight is not None:
+                    w = float(weight)
+                    if not (1.0 <= w <= 100.0):
+                        return False
+                    rule["weight"] = round(w, 2)
+                if description is not None and str(description).strip():
+                    clean_desc = str(description).strip()[:500]
+                    rule["desc"] = clean_desc
+                    rule["description"] = clean_desc
+                if is_enabled is not None:
+                    self.set_rule_enabled(rule_id, bool(is_enabled))
+                return True
+        return False
+
+    def analyze(
+        self,
+        pre: PreprocessorResult,
+        event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
+    ) -> DetectionEngineResult:
         """Executes all 4 detection layers and compiles analysis."""
+        def _emit(payload: Dict[str, Any]) -> None:
+            if callable(event_callback):
+                try:
+                    event_callback(payload)
+                except Exception:
+                    pass
+
         text = pre.normalized_text
         inspection_text = getattr(pre, "deobfuscated_text", "") or text
 
         # -------------------------------------------------------------
         # LAYER 1: Rule-Based Pattern Matching
         # -------------------------------------------------------------
+        t_l1 = time.perf_counter()
+        rules_total = len(self.rules)
+        rules_disabled = len(self.disabled_rules)
+        rules_checked = sum(1 for r, _ in self._compiled_rules if r.get("id") not in self.disabled_rules)
+        _emit({
+            "stage": "LAYER_1",
+            "status": "PROCESSING",
+            "message": f"Scanning normalized & deobfuscated text across {rules_checked} active detection rules.",
+            "next_destination": "Layer 2 – Structural Detection",
+            "metadata": {"rules_total": rules_total, "rules_checked": rules_checked, "rules_disabled": rules_disabled},
+        })
+
         layer1_matches = []
         layer1_score_accum = 0.0
 
@@ -835,10 +895,51 @@ class DetectionEngine:
 
         # Cap layer 1 raw score at 100
         layer1_score = min(100.0, layer1_score_accum)
+        l1_ms = round((time.perf_counter() - t_l1) * 1000.0, 2)
+        l1_findings = [
+            {
+                "rule_id": m.rule_id,
+                "rule_name": m.rule_name,
+                "category": m.category,
+                "severity": m.severity,
+                "weight": m.weight,
+                "snippet": m.matched_snippet,
+                "description": m.description,
+            }
+            for m in layer1_matches
+        ]
+        _emit({
+            "stage": "LAYER_1",
+            "status": "COMPLETED",
+            "duration_ms": l1_ms,
+            "message": (
+                f"Checked {rules_checked} rules: {len(layer1_matches)} match(es) detected."
+                if layer1_matches
+                else f"Checked {rules_checked} active rules: 0 pattern matches."
+            ),
+            "next_destination": "Layer 2 – Structural Detection",
+            "findings": l1_findings,
+            "metadata": {
+                "rules_total": rules_total,
+                "rules_checked": rules_checked,
+                "rules_disabled": rules_disabled,
+                "match_count": len(layer1_matches),
+                "matched_rule_ids": [m.rule_id for m in layer1_matches],
+                "layer1_score": round(layer1_score, 2),
+                "match_status": "MATCHED" if layer1_matches else "NO_MATCH",
+            },
+        })
 
         # -------------------------------------------------------------
         # LAYER 2: Structural Analysis
         # -------------------------------------------------------------
+        t_l2 = time.perf_counter()
+        _emit({
+            "stage": "LAYER_2",
+            "status": "PROCESSING",
+            "message": "Inspecting synthetic role delimiters, simulated dialogue turns, obfuscation, and Shannon entropy.",
+            "next_destination": "Layer 3 – ML Detection",
+        })
         layer2_findings = []
         layer2_score = 0.0
 
@@ -902,15 +1003,82 @@ class DetectionEngine:
             layer2_score += 20.0
 
         layer2_score = min(100.0, layer2_score)
+        l2_ms = round((time.perf_counter() - t_l2) * 1000.0, 2)
+        _emit({
+            "stage": "LAYER_2",
+            "status": "COMPLETED",
+            "duration_ms": l2_ms,
+            "message": (
+                f"Found {len(layer2_findings)} structural/boundary anomaly indicator(s) (score {round(layer2_score, 2)})."
+                if layer2_findings
+                else f"No structural boundary or encoding anomalies detected (entropy {round(entropy, 2)})."
+            ),
+            "next_destination": "Layer 3 – ML Detection",
+            "findings": copy.deepcopy(layer2_findings),
+            "metadata": {
+                "layer2_score": round(layer2_score, 2),
+                "entropy": round(entropy, 2),
+                "findings_count": len(layer2_findings),
+                "synthetic_delimiters": bool(pre.delimiters_detected),
+                "simulated_turns_count": len(turn_patterns),
+                "obfuscation_detected": bool(pre.is_obfuscated),
+            },
+        })
 
         # -------------------------------------------------------------
         # LAYER 3: ML Detection & Semantic Vector Similarity
         # -------------------------------------------------------------
+        t_l3 = time.perf_counter()
+        _emit({
+            "stage": "LAYER_3",
+            "status": "PROCESSING",
+            "message": "Running TF-IDF cosine similarity and Multinomial Naive Bayes classifier.",
+            "next_destination": "Layer 4 – Contextual Security Guard",
+        })
         ml_score, ml_conf, ml_details = self._run_ml_classifier(inspection_text)
+        l3_ms = round((time.perf_counter() - t_l3) * 1000.0, 2)
+        ml_findings = []
+        if ml_details.get("closest_injection_signature") and ml_details.get("closest_injection_signature") != "None":
+            ml_findings.append(
+                f"Closest injection signature similarity: {ml_details.get('max_injection_similarity', 0):.3f} ({ml_details.get('closest_injection_signature')[:90]})"
+            )
+        if ml_details.get("top_features"):
+            ml_findings.append(
+                "Top discriminative terms: "
+                + ", ".join(f"{f['term']}({f['log_odds']:+.2f})" for f in ml_details["top_features"][:4])
+            )
+        nb_prob = ml_details.get("nb_attack_probability", 0.0)
+        _emit({
+            "stage": "LAYER_3",
+            "status": "COMPLETED",
+            "duration_ms": l3_ms,
+            "message": f"TF-IDF/NB ML score={round(ml_score, 2)}% (NB attack prob={round(nb_prob * 100, 1)}%, confidence={round(ml_conf * 100, 1)}%).",
+            "next_destination": "Layer 4 – Contextual Security Guard",
+            "findings": ml_findings,
+            "metadata": {
+                "model_type": ml_details.get("model_type", "TFIDF_NB_CLASSIFIER"),
+                "model_status": ml_details.get("status", "UNKNOWN"),
+                "tfidf_status": "EXECUTED" if ml_details.get("status") == "TRAINED" else str(ml_details.get("status", "UNKNOWN")).upper(),
+                "nb_attack_probability": nb_prob,
+                "layer3_ml_score": round(ml_score, 2),
+                "confidence": round(ml_conf, 4) if ml_details.get("status") == "TRAINED" else None,
+                "confidence_available": ml_details.get("status") == "TRAINED",
+                "max_injection_similarity": ml_details.get("max_injection_similarity", 0.0),
+                "max_benign_similarity": ml_details.get("max_benign_similarity", 0.0),
+                "vocab_size": ml_details.get("vocab_size", 0),
+            },
+        })
 
         # -------------------------------------------------------------
         # LAYER 4: Contextual Analysis (Protects Educational & Benign Queries)
         # -------------------------------------------------------------
+        t_l4 = time.perf_counter()
+        _emit({
+            "stage": "LAYER_4",
+            "status": "PROCESSING",
+            "message": f"Evaluating trust boundary ({pre.source_trust}) and contextual intent.",
+            "next_destination": "AI Analyzer / Risk Scoring Engine",
+        })
         is_educational, context_intent, context_score, context_findings = self._analyze_context(inspection_text, layer1_matches)
 
         # Compute composite detection score
@@ -961,6 +1129,23 @@ class DetectionEngine:
 
         composite_score = min(100.0, max(0.0, raw_composite))
         is_suspicious = composite_score > 30.0
+
+        l4_ms = round((time.perf_counter() - t_l4) * 1000.0, 2)
+        _emit({
+            "stage": "LAYER_4",
+            "status": "COMPLETED",
+            "duration_ms": l4_ms,
+            "message": f"Intent classified as {context_intent} (trust={pre.source_trust}, context_score={round(context_score, 2)}).",
+            "next_destination": "AI Analyzer",
+            "findings": list(context_findings),
+            "metadata": {
+                "intent": context_intent,
+                "is_educational": is_educational,
+                "source_trust": pre.source_trust,
+                "layer4_context_score": round(context_score, 2),
+                "baseline_elevated": pre.source_trust in ("EXTERNAL_DOC", "UNTRUSTED_FILE"),
+            },
+        })
 
         return DetectionEngineResult(
             layer1_matches=layer1_matches,

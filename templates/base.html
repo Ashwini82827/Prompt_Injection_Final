@@ -64,6 +64,20 @@
                     </li>
 
                     <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'logs' %}active{% endif %}"
+                            href="{{ url_for('web.logs_view') }}">
+                            <i class="bi bi-journal-text me-1"></i> Security Logs
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a class="nav-link {% if active_page == 'rules' %}active{% endif %}"
+                            href="{{ url_for('web.rules_view') }}">
+                            <i class="bi bi-sliders me-1"></i> Detection Rules
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
                         <a class="nav-link {% if active_page == 'approvals' %}active{% endif %}"
                             href="{{ url_for('web.approvals_view') }}">
                             <i class="bi bi-check2-square me-1"></i> Approvals

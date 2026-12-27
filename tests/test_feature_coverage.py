@@ -972,7 +972,7 @@ def test_h_and_i_guarded_tools_and_notification_services(gateway_app, client):
 
 def test_j1_all_pages_nav_forms_modals_charts_assets_and_accessibility(client):
     pages = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
-    expected_nav = ["/dashboard", "/chat", "/approvals", "/tools", "/demo", "/settings"]
+    expected_nav = ["/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
 
     for p in pages:
         res = client.get(p)

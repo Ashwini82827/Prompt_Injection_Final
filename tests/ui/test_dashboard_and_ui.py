@@ -9,7 +9,7 @@ pytestmark = pytest.mark.ui
 
 def test_all_web_pages_navigation_responsive_and_404(isolated_client):
     routes = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
-    nav_targets = ["/dashboard", "/chat", "/approvals", "/tools", "/demo", "/settings"]
+    nav_targets = ["/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
 
     for route in routes:
         res = isolated_client.get(route)
@@ -31,7 +31,7 @@ def test_all_web_pages_navigation_responsive_and_404(isolated_client):
 
 
 def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
-    # Dashboard
+    # Dashboard (operational metrics only; no duplicate detection rules management)
     dash = isolated_client.get("/dashboard").get_data(as_text=True)
     for token in (
         "refreshDashboardStats()",
@@ -39,26 +39,44 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
         "riskDistributionChart",
         "trendChart",
         "recentRequestsBody",
+        "View Full Logs",
         "kpiTotal",
         "kpiAllow",
+        "kpiSanitize",
         "kpiFlag",
         "kpiBlock",
+        "dashGatewayStatus",
+        "dashOracleStatus",
+        "dashGeminiStatus",
+        "Test Playground",
     ):
         assert token in dash
+    assert "rulesTableBody" not in dash
 
-    # Chat
+    # Chat (Dual-Panel Real-Time Execution Tracker + Verification; no Detection Rules widget)
     chat = isolated_client.get("/chat").get_data(as_text=True)
     for token in (
         "chatForm",
         "promptInput",
         "btnSend",
+        "btnAnalyzePrompt",
         "btnUploadFile",
         "fileUploadInput",
         "clearChat()",
         "testPromptsModal",
         "telemetryRiskMeter",
+        "executionTrackerPanel",
+        "liveExecutionTimeline",
+        "securityVerificationPanel",
+        "leftPanelReqId",
+        "rightPanelReqId",
+        "previousTracesSelect",
+        "verL1MatchesList",
+        "verL3ModelStatus",
+        "verDecisionReason",
     ):
         assert token in chat
+    assert "rulesTableBody" not in chat
 
     # Logs
     logs = isolated_client.get("/logs").get_data(as_text=True)
@@ -81,7 +99,20 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
 
     # Demo
     demo = isolated_client.get("/demo").get_data(as_text=True)
-    for token in ("testCasesList", "btnRunTest", "runSelectedTest()", "resDecision"):
+    for token in (
+        "wfPipelineSvg",
+        "wfAbovePanel",
+        "wfBelowPanel",
+        "wfOutputGuardGate",
+        "stepOutputGuard",
+        "Stage 1 / 9",
+        "verifyPromptInput",
+        "runVerifyOnly()",
+        "testCasesList",
+        "btnRunTest",
+        "runSelectedTest()",
+        "resDecision",
+    ):
         assert token in demo
 
     # Settings

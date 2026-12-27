@@ -1,7 +1,7 @@
 -- =============================================================================
 -- PROMPT INJECTION SECURITY GATEWAY FOR AI APPLICATIONS
 -- Oracle Database Initialization Script (DDL & Seed Data)
--- Compatible with Oracle Database 19c, 21c XE, and 23c Free
+-- Compatible with Oracle Database 11g XE, 19c, 21c XE, and 23c Free
 -- =============================================================================
 
 -- Step 1 (Optional - Run as SYSDBA or SYSTEM to create user in PDB):
@@ -184,6 +184,19 @@ CREATE TABLE RATE_LIMIT_BUCKETS (
     REQ_COUNT               NUMBER(10) DEFAULT 0 NOT NULL
 );
 
+CREATE TABLE OUTPUT_SECURITY_LOGS (
+    OUTPUT_EVENT_ID         VARCHAR2(64) PRIMARY KEY,
+    CREATED_AT              TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    REQUEST_ID              VARCHAR2(64) NOT NULL,
+    SOURCE_APP              VARCHAR2(100) DEFAULT 'WEB_CHAT',
+    POLICY_CONFIGURED       VARCHAR2(20) NOT NULL,
+    ACTION_TAKEN            VARCHAR2(20) NOT NULL,
+    RISK_SCORE              NUMBER(5,2) DEFAULT 0 NOT NULL,
+    CATEGORIES              VARCHAR2(300),
+    FINDINGS                CLOB,
+    EXPLANATION             CLOB
+);
+
 -- =============================================================================
 -- SEED DATA: Pre-populate Detection Rules & Default Configuration
 -- =============================================================================
@@ -224,7 +237,7 @@ INSERT INTO APPLICATION_CONFIG (CONFIG_KEY, CONFIG_VALUE, DESCRIPTION)
 VALUES ('THRESHOLD_BLOCK_MIN', '71', 'Minimum risk score to immediately BLOCK prompt');
 
 INSERT INTO APPLICATION_CONFIG (CONFIG_KEY, CONFIG_VALUE, DESCRIPTION)
-VALUES ('GEMINI_MODEL', 'gemini-2.5-flash', 'Active Google Gemini LLM model identifier');
+VALUES ('GEMINI_MODEL', 'gemini-3.5-flash', 'Active Google Gemini LLM model identifier');
 
 INSERT INTO APPLICATION_CONFIG (CONFIG_KEY, CONFIG_VALUE, DESCRIPTION)
 VALUES ('AUTO_APPROVE_FLAGGED', 'false', 'Automatically approve flagged requests (true/false)');

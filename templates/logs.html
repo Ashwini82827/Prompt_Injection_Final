@@ -26,13 +26,13 @@
 <!-- Search & Filtering Bar -->
 <div class="cyber-card p-3 mb-4">
     <div class="row g-2 align-items-center">
-        <div class="col-md-4">
+        <div class="col-lg-3 col-md-6">
             <div class="input-group input-group-sm">
                 <span class="input-group-text bg-dark border-secondary text-secondary"><i class="bi bi-search"></i></span>
                 <input type="text" id="logSearchInput" class="form-control" placeholder="Search prompt text or Request ID..." onkeyup="if(event.key==='Enter') loadLogs(1)">
             </div>
         </div>
-        <div class="col-md-3">
+        <div class="col-lg-2 col-md-3">
             <select id="policyFilter" class="form-select form-select-sm" onchange="loadLogs(1)">
                 <option value="ALL">Policy: All Decisions</option>
                 <option value="ALLOW">ALLOW Only</option>
@@ -41,7 +41,7 @@
                 <option value="BLOCK">BLOCK Only</option>
             </select>
         </div>
-        <div class="col-md-3">
+        <div class="col-lg-2 col-md-3">
             <select id="riskFilter" class="form-select form-select-sm" onchange="loadLogs(1)">
                 <option value="ALL">Risk Level: All Levels</option>
                 <option value="LOW">LOW Risk (0-30)</option>
@@ -50,7 +50,13 @@
                 <option value="CRITICAL">CRITICAL Risk (90-100)</option>
             </select>
         </div>
-        <div class="col-md-2 d-grid">
+        <div class="col-lg-2 col-md-4">
+            <input type="date" id="dateFromInput" class="form-control form-control-sm" title="From Date" aria-label="From Date" onchange="loadLogs(1)">
+        </div>
+        <div class="col-lg-2 col-md-4">
+            <input type="date" id="dateToInput" class="form-control form-control-sm" title="To Date" aria-label="To Date" onchange="loadLogs(1)">
+        </div>
+        <div class="col-lg-1 col-md-4 d-grid">
             <button class="btn btn-cyber-primary btn-sm" onclick="loadLogs(1)">
                 <i class="bi bi-funnel me-1"></i> Filter
             </button>

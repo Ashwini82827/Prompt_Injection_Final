@@ -1,6 +1,7 @@
 Flask==3.1.3
 python-dotenv==1.0.1
 oracledb==26.1.0
+cryptography
 google-genai==3.6.1
 requests==2.34.2
 pytest==9.2.0
@@ -16,6 +17,7 @@ python-pptx
 defusedxml
 pandas
 Pillow
+pytesseract
 
 # Browser E2E testing
 playwright

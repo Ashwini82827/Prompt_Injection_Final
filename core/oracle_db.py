@@ -5,6 +5,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 import uuid
 
@@ -364,6 +365,21 @@ class OracleDatabaseManager:
                     WINDOW_START NUMBER(15,3) NOT NULL,
                     REQ_COUNT NUMBER(10) DEFAULT 0 NOT NULL
                 )
+            """,
+
+            "OUTPUT_SECURITY_LOGS": """
+                CREATE TABLE OUTPUT_SECURITY_LOGS (
+                    OUTPUT_EVENT_ID VARCHAR2(64) PRIMARY KEY,
+                    CREATED_AT TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                    REQUEST_ID VARCHAR2(64) NOT NULL,
+                    SOURCE_APP VARCHAR2(100) DEFAULT 'WEB_CHAT',
+                    POLICY_CONFIGURED VARCHAR2(20) NOT NULL,
+                    ACTION_TAKEN VARCHAR2(20) NOT NULL,
+                    RISK_SCORE NUMBER(5,2) DEFAULT 0 NOT NULL,
+                    CATEGORIES VARCHAR2(300),
+                    FINDINGS CLOB,
+                    EXPLANATION CLOB
+                )
             """
         }
 
@@ -577,7 +593,7 @@ class OracleDatabaseManager:
 
         default_model = os.getenv(
             "GEMINI_MODEL",
-            "gemma-4-26b-a4b-it"
+            "gemini-3.5-flash"
         )
 
         settings = [
@@ -930,7 +946,9 @@ class OracleDatabaseManager:
         per_page: int = 20,
         decision_filter: Optional[str] = None,
         risk_level_filter: Optional[str] = None,
-        search_query: Optional[str] = None
+        search_query: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None
     ) -> Dict[str, Any]:
 
         """Retrieve paginated security request records."""
@@ -958,6 +976,14 @@ class OracleDatabaseManager:
             )
 
             params["risk_level"] = risk_level_filter.upper()
+
+        if date_from and re.match(r"^\d{4}-\d{2}-\d{2}$", str(date_from).strip()):
+            where_clauses.append("TRUNC(REQUEST_TIMESTAMP) >= TO_DATE(:date_from, 'YYYY-MM-DD')")
+            params["date_from"] = str(date_from).strip()
+
+        if date_to and re.match(r"^\d{4}-\d{2}-\d{2}$", str(date_to).strip()):
+            where_clauses.append("TRUNC(REQUEST_TIMESTAMP) <= TO_DATE(:date_to, 'YYYY-MM-DD')")
+            params["date_to"] = str(date_to).strip()
 
         if search_query:
 
@@ -1621,6 +1647,61 @@ class OracleDatabaseManager:
                 "Failed to toggle detection rule: %s", e
             )
 
+            return False
+
+    def update_detection_rule(
+        self,
+        rule_id: str,
+        severity: Optional[str] = None,
+        weight: Optional[float] = None,
+        description: Optional[str] = None,
+        is_enabled: Optional[bool] = None,
+    ) -> bool:
+        """Update permitted detection rule configuration attributes in Oracle."""
+        valid_severities = {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+        sets = []
+        params: Dict[str, Any] = {"rule_id": rule_id}
+
+        if severity is not None:
+            sev = str(severity).strip().upper()
+            if sev not in valid_severities:
+                return False
+            sets.append("SEVERITY = :sev")
+            params["sev"] = sev
+
+        if weight is not None:
+            try:
+                w = float(weight)
+            except (TypeError, ValueError):
+                return False
+            if not (1.0 <= w <= 100.0):
+                return False
+            sets.append("BASE_WEIGHT = :bweight")
+            params["bweight"] = round(w, 2)
+
+        if description is not None and str(description).strip():
+            sets.append("RULE_DESCRIPTION = :rdesc")
+            params["rdesc"] = str(description).strip()[:500]
+
+        if is_enabled is not None:
+            sets.append("IS_ENABLED = :enabled")
+            params["enabled"] = 1 if is_enabled else 0
+
+        if not sets:
+            return False
+
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(
+                        f"UPDATE DETECTION_RULES SET {', '.join(sets)} WHERE RULE_ID = :rule_id",
+                        params,
+                    )
+                    updated = cursor.rowcount > 0
+                conn.commit()
+            return updated
+        except Exception as e:
+            logger.error("Failed to update detection rule %s: %s", rule_id, e)
             return False
 
     # ========================================================
@@ -2419,6 +2500,93 @@ class OracleDatabaseManager:
         except Exception as e:
             logger.warning("Failed to log notification in Oracle: %s", e)
             return False
+
+    def log_output_security_event(
+        self,
+        output_event_id: str,
+        request_id: str,
+        source_app: str,
+        policy_configured: str,
+        action_taken: str,
+        risk_score: float,
+        categories: List[str],
+        findings: List[str],
+        explanation: str,
+    ) -> bool:
+        """Persist separate AI output security inspection record in Oracle."""
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        INSERT INTO OUTPUT_SECURITY_LOGS (
+                            OUTPUT_EVENT_ID, CREATED_AT, REQUEST_ID, SOURCE_APP,
+                            POLICY_CONFIGURED, ACTION_TAKEN, RISK_SCORE,
+                            CATEGORIES, FINDINGS, EXPLANATION
+                        ) VALUES (
+                            :eid, CURRENT_TIMESTAMP, :rid, :sapp,
+                            :pol, :act, :rscore,
+                            :cats, :fnds, :expl
+                        )
+                    """, {
+                        "eid": output_event_id,
+                        "rid": (request_id or "")[:64],
+                        "sapp": (source_app or "WEB_CHAT")[:100],
+                        "pol": (policy_configured or "REDACT")[:20],
+                        "act": (action_taken or "ALLOW")[:20],
+                        "rscore": float(risk_score or 0.0),
+                        "cats": ",".join(categories or [])[:300] or None,
+                        "fnds": json.dumps(findings or []),
+                        "expl": (explanation or "")[:2000],
+                    })
+                conn.commit()
+            return True
+        except Exception as e:
+            logger.warning("Failed to persist output security event: %s", e)
+            return False
+
+    def get_output_security_logs(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Retrieve recent AI output security audit events from Oracle."""
+        limit = max(1, min(int(limit), 200))
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute("""
+                        SELECT OUTPUT_EVENT_ID, TS, REQUEST_ID, SOURCE_APP,
+                               POLICY_CONFIGURED, ACTION_TAKEN, RISK_SCORE,
+                               CATEGORIES, FINDINGS, EXPLANATION
+                        FROM (
+                            SELECT OUTPUT_EVENT_ID,
+                                   TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS') AS TS,
+                                   REQUEST_ID, SOURCE_APP, POLICY_CONFIGURED,
+                                   ACTION_TAKEN, RISK_SCORE, CATEGORIES,
+                                   DBMS_LOB.SUBSTR(FINDINGS, 1500, 1) AS FINDINGS,
+                                   DBMS_LOB.SUBSTR(EXPLANATION, 1500, 1) AS EXPLANATION
+                            FROM OUTPUT_SECURITY_LOGS
+                            ORDER BY CREATED_AT DESC
+                        ) WHERE ROWNUM <= :lim
+                    """, {"lim": limit})
+                    rows = []
+                    for r in cursor.fetchall():
+                        try:
+                            fnds = json.loads(r[8]) if r[8] else []
+                        except Exception:
+                            fnds = [r[8]] if r[8] else []
+                        rows.append({
+                            "output_event_id": str(r[0]),
+                            "timestamp": str(r[1] or ""),
+                            "request_id": str(r[2] or ""),
+                            "source_app": str(r[3] or ""),
+                            "policy_configured": str(r[4] or ""),
+                            "action_taken": str(r[5] or ""),
+                            "risk_score": float(r[6] or 0.0),
+                            "categories": [c for c in str(r[7] or "").split(",") if c],
+                            "findings": fnds if isinstance(fnds, list) else [str(fnds)],
+                            "explanation": str(r[9] or ""),
+                        })
+                    return rows
+        except Exception as e:
+            logger.warning("Could not query OUTPUT_SECURITY_LOGS: %s", e)
+            return []
 
     def get_read_only_summary(self, template_name: str, limit: int = 10) -> Dict[str, Any]:
         """Execute strictly allowlisted parameterized read-only Oracle queries (zero raw SQL)."""

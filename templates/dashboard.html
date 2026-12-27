@@ -9,10 +9,13 @@
             <h2 class="fw-bold mb-1"><i class="bi bi-shield-shaded text-info me-2"></i>Security Operations Dashboard</h2>
             <p class="text-secondary small mb-0">Real-time threat monitoring and prompt injection telemetry stored in Oracle Database</p>
         </div>
-        <div class="d-flex gap-2">
+        <div class="d-flex gap-2 flex-wrap">
             <button class="btn btn-outline-info btn-sm" onclick="refreshDashboardStats()">
                 <i class="bi bi-arrow-clockwise me-1"></i> Refresh Metrics
             </button>
+            <a href="{{ url_for('web.demo_view') }}" class="btn btn-outline-warning btn-sm">
+                <i class="bi bi-play-circle-fill me-1"></i> Test Playground
+            </a>
             <a href="{{ url_for('web.chat_view') }}" class="btn btn-cyber-primary btn-sm">
                 <i class="bi bi-chat-dots me-1"></i> Open AI Guard
             </a>
@@ -20,48 +23,86 @@
     </div>
 </div>
 
-<!-- Key Performance Indicators (6 Metric Cards) -->
-<div class="row g-3 mb-4">
-    <div class="col-xl-2 col-md-4 col-sm-6">
-        <div class="metric-card grad-total">
-            <div class="metric-title">Total Interceptions</div>
-            <div class="metric-value" id="kpiTotal">0</div>
-            <div class="metric-sub"><i class="bi bi-shield-check me-1"></i>All Prompts Processed</div>
+<!-- Real-Time Operational Health Strip (Populated Live from /api/health) -->
+<div class="row g-3 mb-3">
+    <div class="col-md-4">
+        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
+            <div>
+                <div class="text-secondary small fw-bold text-uppercase">Gateway Pipeline</div>
+                <div class="fw-bold text-light" id="dashGatewayStatus">Checking /api/health...</div>
+            </div>
+            <span class="badge bg-secondary" id="dashGatewayBadge">PENDING</span>
         </div>
     </div>
-    <div class="col-xl-2 col-md-4 col-sm-6">
+    <div class="col-md-4">
+        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
+            <div>
+                <div class="text-secondary small fw-bold text-uppercase">Oracle Database 11g XE</div>
+                <div class="fw-bold text-light" id="dashOracleStatus">Checking connectivity...</div>
+            </div>
+            <span class="badge bg-secondary" id="dashOracleBadge">PENDING</span>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
+            <div>
+                <div class="text-secondary small fw-bold text-uppercase">Google Gemini AI</div>
+                <div class="fw-bold text-light" id="dashGeminiStatus">Checking configuration...</div>
+            </div>
+            <span class="badge bg-secondary" id="dashGeminiBadge">PENDING</span>
+        </div>
+    </div>
+</div>
+
+<!-- Key Performance Indicators (7 Metric Cards across All 4 Policy Decisions) -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-4 col-xl">
+        <div class="metric-card grad-total">
+            <div class="metric-title">Total Requests</div>
+            <div class="metric-value" id="kpiTotal">0</div>
+            <div class="metric-sub"><i class="bi bi-shield-check me-1"></i>Prompts Processed</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl">
         <div class="metric-card grad-allow">
-            <div class="metric-title">Allowed Prompts</div>
+            <div class="metric-title">Allowed</div>
             <div class="metric-value" id="kpiAllow">0</div>
             <div class="metric-sub"><i class="bi bi-check-circle-fill me-1"></i>Safe to Gemini</div>
         </div>
     </div>
-    <div class="col-xl-2 col-md-4 col-sm-6">
-        <div class="metric-card grad-flag">
-            <div class="metric-title">Flagged Prompts</div>
-            <div class="metric-value" id="kpiFlag">0</div>
-            <div class="metric-sub"><i class="bi bi-exclamation-triangle-fill me-1"></i>Under Review</div>
-        </div>
-    </div>
-    <div class="col-xl-2 col-md-4 col-sm-6">
-        <div class="metric-card grad-block">
-            <div class="metric-title">Blocked Attacks</div>
-            <div class="metric-value" id="kpiBlock">0</div>
-            <div class="metric-sub"><i class="bi bi-x-octagon-fill me-1"></i>Rejected Pre-Flight</div>
-        </div>
-    </div>
-    <div class="col-xl-2 col-md-4 col-sm-6">
+    <div class="col-6 col-md-4 col-xl">
         <div class="metric-card grad-gemini">
-            <div class="metric-title">Gemini API Calls</div>
-            <div class="metric-value" id="kpiGemini">0</div>
-            <div class="metric-sub"><i class="bi bi-stars me-1"></i>Actual LLM Responses</div>
+            <div class="metric-title">Sanitized</div>
+            <div class="metric-value text-info" id="kpiSanitize">0</div>
+            <div class="metric-sub"><i class="bi bi-magic me-1"></i>Cleaned &amp; Re-Scanned</div>
         </div>
     </div>
-    <div class="col-xl-2 col-md-4 col-sm-6">
+    <div class="col-6 col-md-4 col-xl">
+        <div class="metric-card grad-flag">
+            <div class="metric-title">Flagged</div>
+            <div class="metric-value" id="kpiFlag">0</div>
+            <div class="metric-sub"><i class="bi bi-exclamation-triangle-fill me-1"></i>Admin Review</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl">
+        <div class="metric-card grad-block">
+            <div class="metric-title">Blocked</div>
+            <div class="metric-value" id="kpiBlock">0</div>
+            <div class="metric-sub"><i class="bi bi-x-octagon-fill me-1"></i>Stopped Pre-Flight</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-4 col-xl">
+        <div class="metric-card grad-gemini">
+            <div class="metric-title">Gemini Calls</div>
+            <div class="metric-value" id="kpiGemini">0</div>
+            <div class="metric-sub"><i class="bi bi-stars me-1"></i>Permitted LLM Calls</div>
+        </div>
+    </div>
+    <div class="col-12 col-md-4 col-xl">
         <div class="metric-card grad-avg">
             <div class="metric-title">Avg Risk Score</div>
             <div class="metric-value" id="kpiAvgRisk">0.0</div>
-            <div class="metric-sub"><i class="bi bi-activity me-1"></i>Across All Inputs</div>
+            <div class="metric-sub"><i class="bi bi-activity me-1"></i>Scale 0 - 100</div>
         </div>
     </div>
 </div>
@@ -114,6 +155,7 @@
         <div class="cyber-card">
             <div class="cyber-card-header d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-clock-history text-cyan me-2"></i>Recent Intercepted Requests (Oracle Database)</span>
+                <a href="{{ url_for('web.logs_view') }}" class="btn btn-outline-info btn-sm py-0">View Full Logs</a>
             </div>
             <div class="table-responsive">
                 <table class="table table-cyber align-middle">

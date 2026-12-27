@@ -10,7 +10,7 @@
             <p class="text-secondary small mb-0">Watch how your prompt moves stage-by-stage in the animated workflow above, then verify and inspect full security results below.</p>
         </div>
         <div class="d-flex align-items-center gap-2">
-            <span class="badge bg-info bg-opacity-25 text-info border border-info border-opacity-50" id="wfStageCounter">Stage 1 / 8</span>
+            <span class="badge bg-info bg-opacity-25 text-info border border-info border-opacity-50" id="wfStageCounter">Stage 1 / 9</span>
             <div class="btn-group btn-group-sm" role="group" aria-label="Workflow Playback Controls">
                 <button type="button" class="btn btn-outline-info" id="btnWfPlay" onclick="toggleWorkflowPlay()"><i class="bi bi-play-fill me-1"></i>Play</button>
                 <button type="button" class="btn btn-outline-secondary text-light" id="btnWfPrev" onclick="stepWorkflow(-1)"><i class="bi bi-chevron-left"></i> Prev</button>
@@ -55,9 +55,9 @@
         </div>
     </div>
 
-    <!-- CENTER: Animated SVG Connectors + 8 Clickable Pipeline Nodes -->
+    <!-- CENTER: Animated SVG Connectors + 9 Clickable Pipeline Nodes -->
     <div class="w-100 overflow-x-auto pb-1">
-        <svg id="wfPipelineSvg" viewBox="0 0 1120 210" class="w-100" style="min-width: 820px; height: auto;">
+        <svg id="wfPipelineSvg" viewBox="0 0 1260 215" class="w-100" style="min-width: 900px; height: auto;">
             <defs>
                 <marker id="wfArrowMuted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
                     <path d="M0,0 L8,4 L0,8 Z" fill="#64748b" />
@@ -76,70 +76,76 @@
                 </marker>
             </defs>
 
-            <!-- Connectors 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6(LLM) -->
-            <line id="wfConn01" x1="120" y1="74" x2="150" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <line id="wfConn12" x1="255" y1="74" x2="285" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <line id="wfConn23" x1="395" y1="74" x2="425" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <line id="wfConn34" x1="530" y1="74" x2="560" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <line id="wfConn45" x1="665" y1="74" x2="695" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <line id="wfConn56" x1="805" y1="74" x2="835" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <!-- Connectors 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6(LLM) -> 7(Output Guard) -> 8(Oracle DB) -->
+            <line id="wfConn01" x1="120" y1="74" x2="148" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn12" x1="255" y1="74" x2="283" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn23" x1="393" y1="74" x2="421" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn34" x1="526" y1="74" x2="554" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn45" x1="659" y1="74" x2="687" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn56" x1="797" y1="74" x2="825" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <line id="wfConn67Out" x1="935" y1="74" x2="965" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
 
             <!-- Sanitize Loopback Arc: Policy (5) -> Preprocessor (1) -->
-            <path id="wfConnSanitizeLoop" d="M 750 42 C 750 10, 202 10, 202 40" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#wfArrowMuted)" />
-            <text id="wfSanitizeLabel" x="476" y="18" text-anchor="middle" font-size="12" fill="#94a3b8">SANITIZE loop: neutralize wrapper &amp; re-verify</text>
+            <path id="wfConnSanitizeLoop" d="M 742 42 C 742 10, 202 10, 202 40" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#wfArrowMuted)" />
+            <text id="wfSanitizeLabel" x="472" y="18" text-anchor="middle" font-size="12" fill="#94a3b8">SANITIZE loop: neutralize wrapper &amp; re-verify</text>
 
             <!-- Shield / Approval Hold Branch: Policy (5) -> Lower Node -->
-            <path id="wfConnShield" d="M 750 106 L 750 162 L 835 162" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <path id="wfConnShield" d="M 742 106 L 742 162 L 825 162" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
 
-            <!-- Converge to Oracle DB (7) -->
-            <path id="wfConn67" d="M 945 74 L 975 74 L 975 116 L 995 116" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-            <path id="wfConnShield7" d="M 945 162 L 975 162 L 975 122 L 995 122" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <!-- Converge to Oracle DB & Response (8) -->
+            <path id="wfConn78" d="M 1077 74 L 1102 74 L 1102 116 L 1126 116" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
+            <path id="wfConnShield8" d="M 935 162 L 1102 162 L 1102 124 L 1126 124" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
 
-            <!-- 8 Stage Boxes (Preserves stepInput..stepOracle IDs!) -->
+            <!-- 9 Stage Nodes -->
             <g onclick="jumpWorkflowStage(0)" style="cursor:pointer;">
                 <rect id="wfBox0" x="15" y="42" width="105" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
                 <text x="67" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">1. Input</text>
                 <text x="67" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Auth &amp; Rate</text>
             </g>
             <g onclick="jumpWorkflowStage(1)" style="cursor:pointer;">
-                <rect id="wfBox1" x="152" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="203" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">2. Preproc</text>
-                <text x="203" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Unicode/Obf</text>
+                <rect id="wfBox1" x="150" y="42" width="105" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="202" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">2. Preproc</text>
+                <text x="202" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Unicode/Obf</text>
             </g>
             <g onclick="jumpWorkflowStage(2)" style="cursor:pointer;">
-                <rect id="wfBox2" x="287" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="341" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">3. 4-Layer</text>
-                <text x="341" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Rules/ML/Ctx</text>
+                <rect id="wfBox2" x="285" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="339" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">3. 4-Layer</text>
+                <text x="339" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Rules/ML/Ctx</text>
             </g>
             <g onclick="jumpWorkflowStage(3)" style="cursor:pointer;">
-                <rect id="wfBox3" x="427" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="478" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">4. AI Audit</text>
-                <text x="478" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Intent/Fast</text>
+                <rect id="wfBox3" x="423" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="474" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">4. AI Audit</text>
+                <text x="474" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Intent/Fast</text>
             </g>
             <g onclick="jumpWorkflowStage(4)" style="cursor:pointer;">
-                <rect id="wfBox4" x="562" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="613" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">5. Scorer</text>
-                <text x="613" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">0 - 100 Calc</text>
+                <rect id="wfBox4" x="556" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="607" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">5. Scorer</text>
+                <text x="607" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">0 - 100 Calc</text>
             </g>
             <g onclick="jumpWorkflowStage(5)" style="cursor:pointer;">
-                <rect id="wfBox5" x="697" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="751" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">6. Policy</text>
-                <text id="wfBox5Sub" x="751" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">4 Decisions</text>
+                <rect id="wfBox5" x="689" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="743" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">6. Policy</text>
+                <text id="wfBox5Sub" x="743" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">4 Decisions</text>
             </g>
             <g onclick="jumpWorkflowStage(6)" style="cursor:pointer;">
-                <rect id="wfBox6Llm" x="837" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="891" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">7. Gemini</text>
-                <text x="891" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Safe Only</text>
+                <rect id="wfBox6Llm" x="827" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="881" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">7. Gemini</text>
+                <text x="881" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Safe Only</text>
             </g>
             <g onclick="jumpWorkflowStage(6)" style="cursor:pointer;">
-                <rect id="wfBox6Shield" x="837" y="130" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text id="wfShieldTitle" x="891" y="157" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">7. Shield</text>
-                <text id="wfShieldSub" x="891" y="177" text-anchor="middle" font-size="12" fill="#94a3b8">LLM Stopped</text>
+                <rect id="wfBox6Shield" x="827" y="130" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text id="wfShieldTitle" x="881" y="157" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">7. Shield</text>
+                <text id="wfShieldSub" x="881" y="177" text-anchor="middle" font-size="12" fill="#94a3b8">LLM Stopped</text>
             </g>
             <g onclick="jumpWorkflowStage(7)" style="cursor:pointer;">
-                <rect id="wfBox7" x="997" y="86" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
-                <text x="1051" y="113" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">8. Oracle DB</text>
-                <text x="1051" y="133" text-anchor="middle" font-size="12" fill="#94a3b8">Audit + Chat</text>
+                <rect id="wfBox7Out" x="967" y="42" width="110" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="1022" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">8. Out Guard</text>
+                <text id="wfOutGuardSub" x="1022" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">DLP/Leak Scan</text>
+            </g>
+            <g onclick="jumpWorkflowStage(8)" style="cursor:pointer;">
+                <rect id="wfBox8" x="1128" y="86" width="115" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
+                <text x="1185" y="113" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">9. Log &amp; Resp</text>
+                <text x="1185" y="133" text-anchor="middle" font-size="12" fill="#94a3b8">Oracle 11g XE</text>
             </g>
 
             <!-- Glowing Moving Prompt Packet -->
@@ -173,8 +179,11 @@
         <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepGemini" onclick="jumpWorkflowStage(6)" style="cursor:pointer;">
             <div class="small fw-bold text-light">7. Gemini / Shield</div>
         </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOracle" onclick="jumpWorkflowStage(7)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">8. Oracle DB</div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOutputGuard" onclick="jumpWorkflowStage(7)" style="cursor:pointer;">
+            <div class="small fw-bold text-light">8. Output Guard</div>
+        </div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOracle" onclick="jumpWorkflowStage(8)" style="cursor:pointer;">
+            <div class="small fw-bold text-light">9. Oracle &amp; Response</div>
         </div>
     </div>
 
@@ -212,6 +221,10 @@
                     <div class="d-flex justify-content-between">
                         <span class="text-secondary">Gemini LLM:</span>
                         <span class="font-monospace fw-bold" id="wfGeminiGate">Pending</span>
+                    </div>
+                    <div class="d-flex justify-content-between">
+                        <span class="text-secondary">Output Guard:</span>
+                        <span class="font-monospace fw-bold" id="wfOutputGuardGate">Pending</span>
                     </div>
                     <div class="d-flex justify-content-between">
                         <span class="text-secondary">Oracle DB:</span>
@@ -264,7 +277,7 @@
                     </div>
                     <p class="small text-secondary mb-2" id="testCaseDesc">Click any scenario on the left or edit the prompt below to verify it live.</p>
                     <label for="verifyPromptInput" class="small fw-bold text-muted mb-1 d-block">PROMPT UNDER VERIFICATION (EDITABLE):</label>
-                    <textarea id="verifyPromptInput" class="form-control font-monospace small mb-2" rows="3" placeholder="Type or select any prompt to verify through the 8-stage workflow..."></textarea>
+                    <textarea id="verifyPromptInput" class="form-control font-monospace small mb-2" rows="3" placeholder="Type or select any prompt to verify through the 9-stage workflow..."></textarea>
                     <div class="small text-secondary">Active payload snapshot: <code class="text-info" id="testCasePromptText">--</code></div>
                 </div>
 

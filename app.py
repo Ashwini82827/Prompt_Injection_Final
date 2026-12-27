@@ -2,6 +2,7 @@
 import os
 import sys
 import logging
+from datetime import timedelta
 from flask import Flask, jsonify, render_template, request, session
 from config import Config
 
@@ -15,6 +16,8 @@ from core.oracle_db import OracleDatabaseManager
 from core.file_analyzer import FileAnalyzer
 from core.tool_gateway import GuardedToolManager
 from core.email_service import EmailNotificationService
+from core.output_guard import OutputSecurityAnalyzer
+from core.execution_events import ExecutionEventBroker
 
 from api.auth import ensure_browser_session, is_admin_authenticated
 from api.routes import api_bp
@@ -39,6 +42,9 @@ def create_app():
     )
 
     app.config.from_object(Config)
+    app.permanent_session_lifetime = timedelta(
+        minutes=max(5, int(app.config.get("SESSION_LIFETIME_MINUTES", 120)))
+    )
 
     # Create temporary upload directory
     os.makedirs(Config.UPLOAD_FOLDER, exist_ok=True)
@@ -77,6 +83,7 @@ def create_app():
             int_keys = {
                 "THRESHOLD_ALLOW_MAX", "THRESHOLD_FLAG_MAX", "THRESHOLD_BLOCK_MIN",
                 "RATE_LIMIT_PER_MINUTE", "GEMINI_TIMEOUT_MS", "SMTP_PORT",
+                "SESSION_LIFETIME_MINUTES",
             }
             bool_keys = {
                 "AUTO_APPROVE_FLAGGED", "PRIVACY_LOG_FULL_PROMPT",
@@ -87,7 +94,7 @@ def create_app():
             }
             str_keys = {
                 "GEMINI_MODEL", "SMTP_HOST", "SMTP_USERNAME",
-                "SMTP_FROM_EMAIL", "ALERT_RECIPIENTS",
+                "SMTP_FROM_EMAIL", "ALERT_RECIPIENTS", "OUTPUT_SECURITY_POLICY",
             }
             for k, v in persisted_cfg.items():
                 if k in int_keys:
@@ -116,13 +123,18 @@ def create_app():
     # 3. Initialize Security Preprocessor
     preprocessor = PromptPreprocessor(max_length=12000)
 
-    # 4. Initialize Detection Engine (and sync persisted disabled rules from Oracle)
+    # 4. Initialize Detection Engine (and sync persisted rule settings from Oracle)
     detection_engine = DetectionEngine()
     if not is_testing:
         try:
             for r in oracle_db.get_detection_rules():
-                if not r.get("is_enabled", True):
-                    detection_engine.set_rule_enabled(r["id"], False)
+                detection_engine.update_rule(
+                    r["id"],
+                    severity=r.get("severity"),
+                    weight=r.get("weight"),
+                    description=r.get("description"),
+                    is_enabled=r.get("is_enabled", True),
+                )
         except Exception:
             pass
 
@@ -164,8 +176,21 @@ def create_app():
         oracle_db=oracle_db,
         config_getter=lambda: app.config,
     )
+    output_guard = OutputSecurityAnalyzer(
+        secret_values_getter=lambda: {
+            "GEMINI_API_KEY": app.config.get("GEMINI_API_KEY", ""),
+            "GATEWAY_API_KEY": app.config.get("GATEWAY_API_KEY", ""),
+            "ADMIN_API_KEY": app.config.get("ADMIN_API_KEY", ""),
+            "ADMIN_PASSWORD": app.config.get("ADMIN_PASSWORD", ""),
+            "ORACLE_PASSWORD": app.config.get("ORACLE_PASSWORD", ""),
+            "SECRET_KEY": app.config.get("SECRET_KEY", ""),
+            "SMTP_PASSWORD": app.config.get("SMTP_PASSWORD", ""),
+        },
+        default_policy=str(app.config.get("OUTPUT_SECURITY_POLICY", "REDACT")),
+    )
+    event_broker = ExecutionEventBroker(max_traces=200)
 
-    logger.info("File Analyzer, Guarded Tool Manager, and Email Service initialized.")
+    logger.info("File Analyzer, Guarded Tool Manager, Email Service, Output Guard, and Execution Event Broker initialized.")
 
     # Attach services to Flask application
     app.oracle_db = oracle_db
@@ -178,6 +203,8 @@ def create_app():
     app.file_analyzer = file_analyzer
     app.tool_manager = tool_manager
     app.email_service = email_service
+    app.output_guard = output_guard
+    app.event_broker = event_broker
 
     # Register Blueprints
     app.register_blueprint(api_bp)

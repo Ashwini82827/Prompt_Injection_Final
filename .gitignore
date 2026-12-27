@@ -49,6 +49,10 @@ htmlcov/
 # Logs
 *.log
 
+# Runtime uploads & backup snapshots
+temp_uploads/
+backups/
+
 # Oracle Instant Client binaries
 instantclient_19/
 instantclient*/

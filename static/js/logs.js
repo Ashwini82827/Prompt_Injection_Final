@@ -10,6 +10,10 @@ async function loadLogs(page = 1) {
     const search = document.getElementById('logSearchInput').value.trim();
     const policy = document.getElementById('policyFilter').value;
     const risk = document.getElementById('riskFilter').value;
+    const dateFromEl = document.getElementById('dateFromInput');
+    const dateToEl = document.getElementById('dateToInput');
+    const dateFrom = dateFromEl ? dateFromEl.value.trim() : '';
+    const dateTo = dateToEl ? dateToEl.value.trim() : '';
 
     const tbody = document.getElementById('logsTableBody');
     tbody.innerHTML = '<tr><td colspan="10" class="text-center text-muted py-4"><div class="spinner-border spinner-border-sm text-info me-2"></div>Querying Oracle Database...</td></tr>';
@@ -20,7 +24,9 @@ async function loadLogs(page = 1) {
             per_page: perPage,
             decision: policy,
             risk_level: risk,
-            search: search
+            search: search,
+            date_from: dateFrom,
+            date_to: dateTo
         });
 
         const res = await gatewayFetch(`/api/logs?${queryParams.toString()}`);
@@ -62,19 +68,19 @@ function renderLogsTable(logs) {
         const logJson = encodeURIComponent(JSON.stringify(log));
 
         tr.innerHTML = `
-            <td class="text-secondary small font-monospace">${log.timestamp}</td>
-            <td class="font-monospace small text-info">${log.request_id}</td>
+            <td class="text-secondary small font-monospace">${escapeHtml(log.timestamp)}</td>
+            <td class="font-monospace small text-info">${escapeHtml(log.request_id)}</td>
             <td>
                 <span class="d-inline-block text-truncate" style="max-width: 200px;" title="${escapeHtml(log.prompt_snippet)}">
                     ${escapeHtml(log.prompt_snippet || 'Empty')}
                 </span>
             </td>
-            <td><strong>${log.risk_score}</strong>/100</td>
-            <td><span class="small">${log.risk_level}</span></td>
-            <td><span class="${badgeClass}">${log.policy_decision}</span></td>
-            <td><span class="badge bg-dark border border-secondary">${log.sanitization_status}</span></td>
+            <td><strong>${escapeHtml(String(log.risk_score))}</strong>/100</td>
+            <td><span class="small">${escapeHtml(log.risk_level)}</span></td>
+            <td><span class="${badgeClass}">${escapeHtml(log.policy_decision)}</span></td>
+            <td><span class="badge bg-dark border border-secondary">${escapeHtml(log.sanitization_status)}</span></td>
             <td>${geminiStatus}</td>
-            <td class="small text-muted">${log.execution_time_ms} ms</td>
+            <td class="small text-muted">${escapeHtml(String(log.execution_time_ms))} ms</td>
             <td>
                 <button class="btn btn-outline-info btn-sm py-0 px-2" onclick="openLogModal('${logJson}')">
                     <i class="bi bi-search"></i> Inspect

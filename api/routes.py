@@ -3,17 +3,85 @@ import csv
 import hmac
 import io
 import secrets
+import threading
 import time
 import uuid
 import json
 import os
 
-from flask import Blueprint, request, jsonify, Response, current_app, session
+from flask import Blueprint, request, jsonify, Response, current_app, session, stream_with_context
 from werkzeug.utils import secure_filename
 
-from .auth import require_api_key, require_admin, rate_limit, is_admin_authenticated, ensure_browser_session
+from core.execution_events import ExecutionEventBroker, normalize_request_id
+
+from .auth import (
+    require_api_key,
+    require_admin,
+    rate_limit,
+    is_admin_authenticated,
+    ensure_browser_session,
+    check_login_lockout,
+    record_login_failure,
+    clear_login_failures,
+)
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
+
+_review_guard_lock = threading.Lock()
+_in_flight_reviews = set()
+
+
+def _get_event_broker() -> ExecutionEventBroker:
+    broker = getattr(current_app, "event_broker", None)
+    if broker is None:
+        broker = ExecutionEventBroker(max_traces=200)
+        current_app.event_broker = broker
+    return broker
+
+
+def _trace_privacy_redact() -> bool:
+    """Redact prompt previews in shared trace queries when privacy mode is strict and caller is not admin."""
+    log_full = current_app.config.get("PRIVACY_LOG_FULL_PROMPT", False)
+    if log_full:
+        return False
+    return not is_admin_authenticated()
+
+
+def _apply_output_security(request_id: str, source_app: str, raw_text: str):
+    """Run OutputSecurityAnalyzer on LLM text and persist separate output audit log."""
+    guard = getattr(current_app, "output_guard", None)
+    if not guard or not raw_text:
+        return raw_text, {"checked": False, "action_taken": "ALLOW", "findings": [], "risk_score": 0.0}
+
+    policy = str(current_app.config.get("OUTPUT_SECURITY_POLICY", guard.default_policy or "REDACT")).upper()
+    out_res = guard.inspect_output(raw_text, policy_override=policy)
+
+    if not out_res.is_safe and hasattr(current_app.oracle_db, "log_output_security_event"):
+        try:
+            current_app.oracle_db.log_output_security_event(
+                output_event_id=f"out_{uuid.uuid4().hex[:14]}",
+                request_id=request_id,
+                source_app=source_app,
+                policy_configured=out_res.policy_configured,
+                action_taken=out_res.action_taken,
+                risk_score=out_res.risk_score,
+                categories=out_res.categories,
+                findings=out_res.findings,
+                explanation=out_res.explanation,
+            )
+        except Exception:
+            current_app.logger.debug("Output security logging skipped cleanly.")
+
+    return out_res.filtered_response, {
+        "checked": True,
+        "is_safe": out_res.is_safe,
+        "policy": out_res.policy_configured,
+        "action_taken": out_res.action_taken,
+        "risk_score": out_res.risk_score,
+        "categories": out_res.categories,
+        "findings": out_res.findings,
+        "explanation": out_res.explanation,
+    }
 
 
 # -----------------------------------------------------------------------------
@@ -96,6 +164,63 @@ def _get_prompt(data):
 
 
 # -----------------------------------------------------------------------------
+# 0. Real-Time Execution SSE Stream & Request Trace Endpoints
+# -----------------------------------------------------------------------------
+
+@api_bp.route("/events/<string:request_id>", methods=["GET"])
+@require_api_key
+def stream_execution_events(request_id):
+    """Stream real-time per-request gateway execution events using Server-Sent Events (SSE)."""
+    norm_id = normalize_request_id(request_id)
+    if norm_id != request_id:
+        return jsonify({"error": "Bad Request", "message": "Invalid request_id format."}), 400
+
+    broker = _get_event_broker()
+
+    def _event_stream():
+        for ev in broker.subscribe(norm_id, timeout_s=45.0):
+            if ev is None:
+                yield ": keepalive\n\n"
+            else:
+                yield f"event: {ev.get('event_type', 'STAGE_UPDATE')}\ndata: {json.dumps(ev, default=str)}\n\n"
+
+    return Response(
+        stream_with_context(_event_stream()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@api_bp.route("/traces", methods=["GET"])
+@require_api_key
+def list_execution_traces():
+    """List recent gateway execution traces for history inspection without mixing events."""
+    limit = _safe_int(request.args.get("limit"), 15, 1, 50)
+    broker = _get_event_broker()
+    traces = broker.list_traces(limit=limit, redact_prompt=_trace_privacy_redact())
+    return jsonify({"traces": traces, "total": len(traces)})
+
+
+@api_bp.route("/traces/<string:request_id>", methods=["GET"])
+@require_api_key
+def get_execution_trace(request_id):
+    """Return full synchronized stage states and event stream snapshot for a request_id."""
+    norm_id = normalize_request_id(request_id)
+    if norm_id != request_id:
+        return jsonify({"error": "Bad Request", "message": "Invalid request_id format."}), 400
+
+    broker = _get_event_broker()
+    trace = broker.get_trace(norm_id, redact_prompt=_trace_privacy_redact())
+    if not trace:
+        return jsonify({"error": "Not Found", "message": f"Execution trace '{norm_id}' not found."}), 404
+    return jsonify({"trace": trace})
+
+
+# -----------------------------------------------------------------------------
 # 1. POST /api/analyze — Pre-flight Security Analysis
 # -----------------------------------------------------------------------------
 
@@ -105,6 +230,7 @@ def _get_prompt(data):
 def analyze_prompt_endpoint():
     """Analyzes a prompt without calling Gemini."""
 
+    start_time = time.time()
     data = request.get_json(silent=True) or {}
     prompt = _get_prompt(data)
 
@@ -114,14 +240,107 @@ def analyze_prompt_endpoint():
             "message": "The 'prompt' field is required and must be a non-empty string."
         }), 400
 
+    request_id = normalize_request_id(data.get("request_id"), prefix="req")
+    broker = _get_event_broker()
+    broker.start_trace(
+        request_id,
+        source_app="ANALYZE_ONLY",
+        prompt_preview=prompt[:240],
+        privacy_redact=_trace_privacy_redact(),
+    )
+    broker.emit(
+        request_id,
+        "RECEIVED",
+        "COMPLETED",
+        f"Received prompt ({len(prompt)} chars) for pre-flight security verification (Analyze-Only).",
+        duration_ms=0.0,
+        next_destination="Prompt Preprocessor",
+        metadata={
+            "request_id": request_id,
+            "mode": "ANALYZE_ONLY",
+            "source_trust": "UNTRUSTED_USER",
+            "char_count": len(prompt),
+        },
+    )
+
     # Never allow a client to declare its own content trusted.
-    decision = current_app.policy_engine.evaluate(
-        prompt,
-        source_trust="UNTRUSTED_USER"
+    try:
+        decision = current_app.policy_engine.evaluate(
+            prompt,
+            source_trust="UNTRUSTED_USER",
+            event_callback=broker.make_callback(request_id),
+        )
+    except Exception:
+        current_app.logger.exception("Security analyze failed.")
+        broker.emit(request_id, "POLICY_ENGINE", "FAILED", "Pre-flight policy evaluation threw an internal error.")
+        broker.emit(request_id, "DOWNSTREAM_EXEC", "BLOCKED", "Fail-closed: Gemini was NOT called.")
+        broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because no AI response was generated.")
+        broker.emit(request_id, "LOG_RESPONSE", "FAILED", "Analyze-only security evaluation failed.")
+        broker.finish_trace(request_id, {"mode": "ANALYZE_ONLY", "policy_decision": "BLOCK", "gemini_called": False})
+        return jsonify({"error": "Internal Server Error", "request_id": request_id}), 503
+
+    dec_name = _decision_name(decision)
+    if dec_name == "FLAG" and decision.requires_approval:
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "SKIPPED",
+            "Analyze-Only mode: flagged prompt would require Admin Approval (/approvals) before Gemini.",
+            duration_ms=0.0,
+            metadata={"mode": "ANALYZE_ONLY", "decision": dec_name, "gemini_called": False},
+        )
+    elif dec_name == "BLOCK":
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "BLOCKED",
+            "Blocked by security policy — protected downstream AI would NOT be invoked.",
+            duration_ms=0.0,
+            metadata={"mode": "ANALYZE_ONLY", "decision": dec_name, "gemini_called": False},
+        )
+    else:
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "SKIPPED",
+            f"Analyze-Only mode ({dec_name}): pre-flight check passed; live Gemini execution skipped as requested.",
+            duration_ms=0.0,
+            metadata={"mode": "ANALYZE_ONLY", "decision": dec_name, "gemini_called": False},
+        )
+
+    broker.emit(
+        request_id,
+        "OUTPUT_GUARD",
+        "SKIPPED",
+        "Skipped because Analyze-Only mode did not invoke downstream AI generation.",
+        duration_ms=0.0,
+        metadata={"checked": False, "reason": "ANALYZE_ONLY"},
+    )
+    elapsed_ms = round((time.time() - start_time) * 1000.0, 2)
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "COMPLETED",
+        f"Pre-flight analysis response returned in {elapsed_ms} ms (Analyze-Only mode skips Oracle DB write).",
+        duration_ms=0.0,
+        metadata={"oracle_logged": False, "mode": "ANALYZE_ONLY", "execution_time_ms": elapsed_ms},
+    )
+    broker.finish_trace(
+        request_id,
+        {
+            "mode": "ANALYZE_ONLY",
+            "policy_decision": dec_name,
+            "risk_score": decision.risk_score,
+            "risk_level": decision.risk_level,
+            "gemini_called": False,
+            "oracle_logged": False,
+            "execution_time_ms": elapsed_ms,
+        },
     )
 
     return jsonify({
         "status": "SUCCESS",
+        "request_id": request_id,
         "risk_score": decision.risk_score,
         "risk_level": decision.risk_level,
         "policy_decision": _decision_name(decision),
@@ -194,21 +413,49 @@ def gateway_endpoint():
     # Do not trust arbitrary X-Forwarded-For values.
     client_ip = request.remote_addr or "127.0.0.1"
 
-    request_id = f"req_{uuid.uuid4().hex[:16]}"
+    request_id = normalize_request_id(data.get("request_id"), prefix="req")
 
     policy_engine = current_app.policy_engine
     gemini_service = current_app.gemini_service
     oracle_db = current_app.oracle_db
+    broker = _get_event_broker()
+    broker.start_trace(
+        request_id,
+        source_app=source_app,
+        prompt_preview=prompt[:240],
+        privacy_redact=_trace_privacy_redact(),
+    )
+    broker.emit(
+        request_id,
+        "RECEIVED",
+        "COMPLETED",
+        f"Received prompt ({len(prompt)} chars) from {source_app}.",
+        duration_ms=0.0,
+        next_destination="Prompt Preprocessor",
+        metadata={
+            "request_id": request_id,
+            "mode": "GATEWAY",
+            "source_app": source_app,
+            "source_trust": "UNTRUSTED_USER",
+            "char_count": len(prompt),
+        },
+    )
 
     try:
         decision = policy_engine.evaluate(
             prompt,
-            source_trust="UNTRUSTED_USER"
+            source_trust="UNTRUSTED_USER",
+            event_callback=broker.make_callback(request_id),
         )
     except Exception:
         current_app.logger.exception(
             "Security policy evaluation failed."
         )
+        broker.emit(request_id, "POLICY_ENGINE", "FAILED", "Security policy evaluation failed; failing closed.")
+        broker.emit(request_id, "DOWNSTREAM_EXEC", "BLOCKED", "Fail-closed: Google Gemini LLM was NOT called.")
+        broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because no LLM output was generated.")
+        broker.emit(request_id, "LOG_RESPONSE", "FAILED", "Aborted during pre-flight security evaluation.")
+        broker.finish_trace(request_id, {"mode": "GATEWAY", "policy_decision": "BLOCK", "gemini_called": False, "oracle_logged": False})
 
         return jsonify({
             "status": "SECURITY_ANALYSIS_ERROR",
@@ -224,6 +471,7 @@ def gateway_endpoint():
     ai_response_text = None
     llm_error = None
     sanitization_status = "NONE"
+    output_security_meta = None
 
     decision_name = _decision_name(decision)
     explicitly_allowed = _explicitly_allowed(decision)
@@ -243,6 +491,13 @@ def gateway_endpoint():
 
         # Optional Guarded Tool Enrichment before Gemini inference
         if tool_assist and tool_assist.get("tool_name") and hasattr(current_app, "tool_manager"):
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "PROCESSING",
+                f"Validating guarded tool '{tool_assist.get('tool_name')}' before Gemini forwarding.",
+                next_destination="Google Gemini LLM",
+            )
             t_res = current_app.tool_manager.execute_tool(
                 tool_name=str(tool_assist.get("tool_name") or "").strip(),
                 params=tool_assist.get("params") or {},
@@ -255,6 +510,19 @@ def gateway_endpoint():
                 gemini_called = False
                 response_status = t_res.get("status", "TOOL_BLOCKED")
                 ai_response_text = f"[GUARDED TOOL BLOCKED] {t_res.get('error', 'Tool execution denied.')}"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "BLOCKED",
+                    ai_response_text,
+                    metadata={"gemini_called": False, "tool_blocked": True, "tool_status": response_status},
+                )
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "SKIPPED",
+                    "Skipped because guarded tool execution was blocked prior to Gemini inference.",
+                )
             else:
                 effective_prompt_for_llm = (
                     f"{decision.effective_prompt}\n\n"
@@ -276,6 +544,24 @@ def gateway_endpoint():
                 "Could not retrieve conversation history."
             )
 
+        t_llm = time.perf_counter()
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "PROCESSING",
+            (
+                f"Sanitized prompt verified safe; forwarding cleaned text to Gemini ({gemini_service.model})."
+                if decision.sanitization_applied
+                else f"Approved prompt ({decision_name}); forwarding to Google Gemini ({gemini_service.model})."
+            ),
+            next_destination="Output Security Guard",
+            metadata={
+                "decision": decision_name,
+                "sanitization_applied": bool(decision.sanitization_applied),
+                "sanitized_char_count": len(decision.sanitized_prompt) if decision.sanitized_prompt else None,
+                "llm_model": gemini_service.model,
+            },
+        )
         try:
             gemini_called = True
 
@@ -283,10 +569,64 @@ def gateway_endpoint():
                 prompt=effective_prompt_for_llm,
                 conversation_history=history
             )
+            llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
 
             if isinstance(llm_result, dict) and llm_result.get("success"):
-                ai_response_text = llm_result.get("response_text")
-                response_status = "COMPLETED"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "COMPLETED",
+                    (
+                        f"Sanitization applied and Gemini ({gemini_service.model}) generated response cleanly."
+                        if decision.sanitization_applied
+                        else f"Google Gemini ({gemini_service.model}) generated response in {llm_ms} ms."
+                    ),
+                    duration_ms=llm_ms,
+                    next_destination="Output Security Guard",
+                    metadata={
+                        "gemini_called": True,
+                        "llm_model": gemini_service.model,
+                        "sanitization_applied": bool(decision.sanitization_applied),
+                        "sanitized_prompt_preview": (decision.sanitized_prompt[:200] if decision.sanitized_prompt else None),
+                    },
+                )
+                raw_ai_text = llm_result.get("response_text")
+                t_out = time.perf_counter()
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "PROCESSING",
+                    "Scanning AI-generated response for credential leaks, system prompt disclosure, or unsafe content.",
+                    next_destination="Final Response and Security Logging",
+                )
+                ai_response_text, output_security_meta = _apply_output_security(
+                    request_id=request_id,
+                    source_app=source_app,
+                    raw_text=raw_ai_text,
+                )
+                out_ms = round((time.perf_counter() - t_out) * 1000.0, 2)
+                response_status = (
+                    "OUTPUT_BLOCKED"
+                    if output_security_meta and output_security_meta.get("action_taken") == "BLOCKED"
+                    else "COMPLETED"
+                )
+                out_status = (
+                    "BLOCKED"
+                    if output_security_meta and output_security_meta.get("action_taken") == "BLOCKED"
+                    else "COMPLETED"
+                )
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    out_status,
+                    (
+                        f"Output Security Guard inspected AI response: safe={output_security_meta.get('is_safe', True)}, action={output_security_meta.get('action_taken', 'ALLOW')}."
+                    ),
+                    duration_ms=out_ms,
+                    next_destination="Final Response and Security Logging",
+                    findings=list(output_security_meta.get("findings") or []),
+                    metadata=dict(output_security_meta or {}),
+                )
             else:
                 llm_error = (
                     llm_result.get("error", "Unknown Gemini error.")
@@ -294,13 +634,48 @@ def gateway_endpoint():
                     else "Invalid response from Gemini service."
                 )
                 response_status = "LLM_ERROR"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "FAILED",
+                    f"Gemini inference failed: {llm_error}",
+                    duration_ms=llm_ms,
+                    next_destination="Final Response and Security Logging",
+                    metadata={"gemini_called": True, "llm_error": llm_error},
+                )
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "SKIPPED",
+                    "Skipped because Gemini returned an error instead of generated output.",
+                    duration_ms=0.0,
+                    metadata={"checked": False, "reason": "LLM_ERROR"},
+                )
 
         except Exception as exc:
+            llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
             current_app.logger.exception(
                 "Gemini request failed."
             )
             llm_error = str(exc)
             response_status = "LLM_ERROR"
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "FAILED",
+                f"Gemini request threw exception: {llm_error}",
+                duration_ms=llm_ms,
+                next_destination="Final Response and Security Logging",
+                metadata={"gemini_called": True, "llm_error": llm_error},
+            )
+            broker.emit(
+                request_id,
+                "OUTPUT_GUARD",
+                "SKIPPED",
+                "Skipped because Gemini raised an exception before producing output.",
+                duration_ms=0.0,
+                metadata={"checked": False, "reason": "LLM_EXCEPTION"},
+            )
 
         if decision.sanitization_applied:
             sanitization_status = "SANITIZED_AND_FORWARDED"
@@ -320,8 +695,36 @@ def gateway_endpoint():
             "The request has been held for administrator review. "
             f"Request ID: {request_id}"
         )
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "WAITING",
+            (
+                f"Approval pending in /approvals (Request ID: {request_id}, Risk: {decision.risk_score}/100). "
+                "Google Gemini LLM was NOT called."
+            ),
+            duration_ms=0.0,
+            next_destination="Administrator Approval (/approvals)",
+            findings=list(decision.triggered_indicators),
+            metadata={
+                "approval_status": "PENDING_APPROVAL",
+                "requires_approval": True,
+                "gemini_called": False,
+                "risk_score": decision.risk_score,
+                "reason": decision.explanation,
+                "request_id": request_id,
+            },
+        )
+        broker.emit(
+            request_id,
+            "OUTPUT_GUARD",
+            "SKIPPED",
+            "Skipped because FLAGged prompt is awaiting Admin Approval and Gemini was not invoked.",
+            duration_ms=0.0,
+            metadata={"checked": False, "reason": "PENDING_APPROVAL"},
+        )
 
-    else:
+    elif not tool_context_result or tool_context_result.get("success", True):
         response_status = "BLOCKED_BY_POLICY"
         sanitization_status = (
             "SANITIZED_NOT_FORWARDED"
@@ -335,6 +738,28 @@ def gateway_endpoint():
             f"({decision.risk_level}). "
             f"Reason: {decision.explanation}"
         )
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "BLOCKED",
+            f"Blocked before protected AI model: {decision.explanation}",
+            duration_ms=0.0,
+            next_destination="Rejected & Logged",
+            findings=list(decision.triggered_indicators),
+            metadata={
+                "gemini_called": False,
+                "blocked": True,
+                "reason": decision.explanation,
+            },
+        )
+        broker.emit(
+            request_id,
+            "OUTPUT_GUARD",
+            "SKIPPED",
+            "Skipped because request was BLOCKED before calling Google Gemini.",
+            duration_ms=0.0,
+            metadata={"checked": False, "reason": "BLOCKED_BY_POLICY"},
+        )
 
     execution_time_ms = round(
         (time.time() - start_time) * 1000,
@@ -345,9 +770,18 @@ def gateway_endpoint():
     # ORACLE SECURITY LOGGING
     # -----------------------------------------------------------------
 
+    t_log = time.perf_counter()
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "PROCESSING",
+        "Persisting security telemetry, audit record, and chat turn to Oracle Database.",
+        next_destination="Client Response Delivered",
+    )
+    oracle_logged = False
     try:
         log_full = current_app.config.get("PRIVACY_LOG_FULL_PROMPT", False)
-        oracle_db.log_security_request(
+        oracle_logged = bool(oracle_db.log_security_request(
             request_id=request_id,
             source_app=source_app,
             client_ip=client_ip,
@@ -366,15 +800,16 @@ def gateway_endpoint():
             response_status=response_status,
             execution_time_ms=execution_time_ms,
             log_full_prompt=log_full
-        )
+        ))
         # Encrypt quarantined FLAG prompt in vault when full prompt logging is disabled
-        if decision_name == "FLAG" and not log_full and hasattr(oracle_db, "store_quarantined_prompt"):
+        if oracle_logged and decision_name == "FLAG" and not log_full and hasattr(oracle_db, "store_quarantined_prompt"):
             oracle_db.store_quarantined_prompt(
                 request_id=request_id,
                 raw_prompt=prompt,
                 secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
             )
     except Exception:
+        oracle_logged = False
         current_app.logger.exception(
             "Security request could not be saved to Oracle."
         )
@@ -428,6 +863,40 @@ def gateway_endpoint():
             "Chat history could not be saved."
         )
 
+    log_ms = round((time.perf_counter() - t_log) * 1000.0, 2)
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "COMPLETED" if oracle_logged else "FAILED",
+        (
+            f"Recorded request '{request_id}' in Oracle SECURITY_REQUESTS & delivered {decision_name} response."
+            if oracle_logged
+            else f"Security enforcement ({decision_name}) delivered, but Oracle DB audit persistence failed (Oracle unavailable)."
+        ),
+        duration_ms=log_ms,
+        next_destination="Completed",
+        metadata={
+            "oracle_logged": oracle_logged,
+            "request_id": request_id,
+            "response_status": response_status,
+            "execution_time_ms": execution_time_ms,
+        },
+    )
+    broker.finish_trace(
+        request_id,
+        {
+            "mode": "GATEWAY",
+            "policy_decision": decision_name,
+            "risk_score": decision.risk_score,
+            "risk_level": decision.risk_level,
+            "gemini_called": gemini_called,
+            "oracle_logged": oracle_logged,
+            "response_status": response_status,
+            "llm_error": llm_error,
+            "execution_time_ms": execution_time_ms,
+        },
+    )
+
     return jsonify({
         "status": "SUCCESS",
         "request_id": request_id,
@@ -438,6 +907,8 @@ def gateway_endpoint():
         "is_permitted": decision.is_permitted,
         "requires_approval": decision.requires_approval,
         "gemini_called": gemini_called,
+        "oracle_logged": oracle_logged,
+        "trace_url": f"/api/traces/{request_id}",
         "llm_model": (
             gemini_service.model if gemini_called else None
         ),
@@ -447,6 +918,7 @@ def gateway_endpoint():
         "triggered_indicators": decision.triggered_indicators,
         "sanitization_applied": decision.sanitization_applied,
         "sanitized_prompt": decision.sanitized_prompt,
+        "output_security": output_security_meta,
         "breakdown": decision.risk_result.score_breakdown,
         "details": {
             "char_count": decision.preprocessor_result.char_count,
@@ -478,16 +950,66 @@ def get_logs_endpoint():
     decision = request.args.get("decision", "ALL")
     risk_level = request.args.get("risk_level", "ALL")
     search = request.args.get("search", "")
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
 
-    result = current_app.oracle_db.get_security_logs(
-        page=page,
-        per_page=per_page,
-        decision_filter=decision,
-        risk_level_filter=risk_level,
-        search_query=search
-    )
+    log_kwargs = {
+        "page": page,
+        "per_page": per_page,
+        "decision_filter": decision,
+        "risk_level_filter": risk_level,
+        "search_query": search,
+    }
+    if date_from or date_to:
+        import inspect
+        sig = inspect.signature(current_app.oracle_db.get_security_logs)
+        if "date_from" in sig.parameters:
+            log_kwargs["date_from"] = date_from or None
+        if "date_to" in sig.parameters:
+            log_kwargs["date_to"] = date_to or None
+
+    result = current_app.oracle_db.get_security_logs(**log_kwargs)
 
     return jsonify(result)
+
+
+@api_bp.route("/requests/<string:request_id>", methods=["GET"])
+@require_api_key
+def get_request_status_endpoint(request_id):
+    """Retrieve status, policy decision, risk telemetry, and approval state for one request_id."""
+    record = current_app.oracle_db.get_security_request_by_id(request_id)
+    if not record:
+        return jsonify({"error": "Not Found", "message": f"Request '{request_id}' not found."}), 404
+
+    if not current_app.config.get("PRIVACY_LOG_FULL_PROMPT", True) and not is_admin_authenticated():
+        record.pop("prompt_text", None)
+
+    return jsonify({
+        "status": "SUCCESS",
+        "request_id": record.get("request_id"),
+        "timestamp": record.get("timestamp"),
+        "source_app": record.get("source_app"),
+        "risk_score": record.get("risk_score"),
+        "risk_level": record.get("risk_level"),
+        "policy_decision": record.get("policy_decision"),
+        "sanitization_status": record.get("sanitization_status"),
+        "gemini_called": record.get("gemini_called"),
+        "llm_model": record.get("llm_model"),
+        "response_status": record.get("response_status"),
+        "is_approved": record.get("is_approved"),
+        "triggered_rules": record.get("triggered_rules"),
+        "explanation": record.get("analysis_explanation"),
+    })
+
+
+@api_bp.route("/output-logs", methods=["GET"])
+@require_api_key
+def get_output_logs_endpoint():
+    """Retrieve recent AI output security events (secrets/system-leak/harmful output checks)."""
+    limit = _safe_int(request.args.get("limit"), 50, 1, 200)
+    logs_fn = getattr(current_app.oracle_db, "get_output_security_logs", None)
+    logs = logs_fn(limit=limit) if callable(logs_fn) else []
+    return jsonify({"output_logs": logs, "total": len(logs)})
 
 
 # -----------------------------------------------------------------------------
@@ -594,9 +1116,18 @@ def admin_login_endpoint():
     data = request.get_json(silent=True) or {}
     username = str(data.get("username") or "").strip()
     password = str(data.get("password") or "")
+    client_ip = request.remote_addr or "127.0.0.1"
 
     if not username or not password:
         return jsonify({"authenticated": False, "error": "Username and password are required."}), 401
+
+    allowed_attempt, retry_after = check_login_lockout(client_ip, username)
+    if not allowed_attempt:
+        return jsonify({
+            "authenticated": False,
+            "error": f"Too many failed login attempts. Try again in {retry_after} seconds.",
+            "retry_after_seconds": retry_after,
+        }), 429
 
     user_role = None
     exists_in_db = False
@@ -618,11 +1149,14 @@ def admin_login_endpoint():
             user_role = "ADMIN"
 
     if not user_role:
+        record_login_failure(client_ip, username)
         return jsonify({
             "authenticated": False,
             "error": "Invalid username or password."
         }), 401
 
+    clear_login_failures(client_ip, username)
+    session.permanent = True
     session["user_role"] = user_role
     session["is_admin"] = (user_role == "ADMIN")
     session["admin_user"] = username
@@ -702,6 +1236,7 @@ def approve_request_endpoint():
     """
     Approve a quarantined FLAG request after retrieving the stored prompt from Oracle
     and running a fresh security policy re-evaluation before calling Gemini.
+    Uses an in-process review guard lock so concurrent requests cannot race.
     """
     data = request.get_json(silent=True) or {}
     request_id = str(data.get("request_id") or "").strip()
@@ -712,125 +1247,150 @@ def approve_request_endpoint():
             "gemini_called": False,
         }), 400
 
-    record = current_app.oracle_db.get_security_request_by_id(request_id)
-    if not record:
-        return jsonify({
-            "status": "NOT_FOUND",
-            "error": f"Security request '{request_id}' not found.",
-            "gemini_called": False,
-        }), 404
-
-    policy_dec = str(record.get("policy_decision") or "").upper()
-    is_app = int(record.get("is_approved") or 0)
-
-    if is_app != 0 or policy_dec in ("ALLOW_APPROVED", "REJECTED"):
-        return jsonify({
-            "status": "ALREADY_REVIEWED",
-            "error": "This request has already been reviewed (duplicate approval prevented).",
-            "gemini_called": False,
-        }), 409
-
-    if policy_dec != "FLAG":
-        return jsonify({
-            "status": "NOT_APPROVABLE",
-            "error": f"Only requests in FLAG status may be approved (current status: {policy_dec}).",
-            "gemini_called": False,
-        }), 403
-
-    stored_prompt = str(record.get("prompt_text") or "").strip()
-    if not stored_prompt or stored_prompt.startswith("[REDACTED_PROMPT_HASH_"):
-        vault_fn = getattr(current_app.oracle_db, "retrieve_quarantined_prompt", None)
-        if callable(vault_fn):
-            decrypted = vault_fn(request_id, current_app.config.get("SECRET_KEY", "change-this-secret"))
-            if decrypted:
-                stored_prompt = decrypted.strip()
-
-    if not stored_prompt or stored_prompt.startswith("[REDACTED_PROMPT_HASH_"):
-        return jsonify({
-            "status": "PROMPT_UNAVAILABLE",
-            "error": "Full quarantined prompt text is redacted or unavailable for re-evaluation.",
-            "gemini_called": False,
-        }), 400
-
-    # Mandatory fresh security re-evaluation — approval cannot bypass hard BLOCK rules
-    fresh_decision = current_app.policy_engine.evaluate(
-        stored_prompt,
-        source_trust="UNTRUSTED_USER",
-    )
-    fresh_dec_name = _decision_name(fresh_decision)
-    if fresh_dec_name == "BLOCK":
-        return jsonify({
-            "status": "BLOCKED_ON_REEVALUATION",
-            "request_id": request_id,
-            "risk_score": fresh_decision.risk_score,
-            "policy_decision": fresh_dec_name,
-            "error": "Fresh security re-evaluation classified this request as BLOCK; cannot forward to Gemini.",
-            "gemini_called": False,
-        }), 403
-
-    forward_prompt = fresh_decision.effective_prompt or stored_prompt
-    gemini_called = False
-    ai_response = None
-    llm_error = None
+    with _review_guard_lock:
+        if request_id in _in_flight_reviews:
+            return jsonify({
+                "status": "REVIEW_IN_PROGRESS",
+                "error": "Approval or rejection for this request is already in progress.",
+                "gemini_called": False,
+            }), 409
+        _in_flight_reviews.add(request_id)
 
     try:
-        gemini_called = True
-        llm_res = current_app.gemini_service.generate_chat_response(prompt=forward_prompt)
-        if isinstance(llm_res, dict) and llm_res.get("success"):
-            ai_response = llm_res.get("response_text")
-            resp_status = "APPROVED_AND_COMPLETED"
-        else:
-            llm_error = (
-                llm_res.get("error", "Unknown Gemini error.")
-                if isinstance(llm_res, dict)
-                else "Invalid Gemini response."
-            )
-            resp_status = "APPROVED_LLM_ERROR"
-    except Exception as exc:
-        llm_error = str(exc)
-        resp_status = "APPROVED_LLM_ERROR"
+        record = current_app.oracle_db.get_security_request_by_id(request_id)
+        if not record:
+            return jsonify({
+                "status": "NOT_FOUND",
+                "error": f"Security request '{request_id}' not found.",
+                "gemini_called": False,
+            }), 404
 
-    reviewer = session.get("admin_user") or "admin"
-    updated = current_app.oracle_db.approve_flagged_request(
-        request_id,
-        gemini_called=gemini_called,
-        llm_model=current_app.gemini_service.model,
-        response_status=resp_status,
-        reviewer=reviewer,
-        reeval_decision=fresh_dec_name,
-        reeval_score=fresh_decision.risk_score,
-    )
-    if not updated:
-        return jsonify({
-            "status": "APPROVAL_CONFLICT",
-            "error": "Could not update flagged request in database (possibly already reviewed).",
-            "gemini_called": False,
-        }), 409
+        policy_dec = str(record.get("policy_decision") or "").upper()
+        is_app = int(record.get("is_approved") or 0)
 
-    if hasattr(current_app, "email_service"):
+        if is_app != 0 or policy_dec in ("ALLOW_APPROVED", "REJECTED"):
+            return jsonify({
+                "status": "ALREADY_REVIEWED",
+                "error": "This request has already been reviewed (duplicate approval prevented).",
+                "gemini_called": False,
+            }), 409
+
+        if policy_dec != "FLAG":
+            return jsonify({
+                "status": "NOT_APPROVABLE",
+                "error": f"Only requests in FLAG status may be approved (current status: {policy_dec}).",
+                "gemini_called": False,
+            }), 403
+
+        stored_prompt = str(record.get("prompt_text") or "").strip()
+        if not stored_prompt or stored_prompt.startswith("[REDACTED_PROMPT_HASH_"):
+            vault_fn = getattr(current_app.oracle_db, "retrieve_quarantined_prompt", None)
+            if callable(vault_fn):
+                decrypted = vault_fn(request_id, current_app.config.get("SECRET_KEY", "change-this-secret"))
+                if decrypted:
+                    stored_prompt = decrypted.strip()
+
+        if not stored_prompt or stored_prompt.startswith("[REDACTED_PROMPT_HASH_"):
+            return jsonify({
+                "status": "PROMPT_UNAVAILABLE",
+                "error": "Full quarantined prompt text is redacted or unavailable for re-evaluation.",
+                "gemini_called": False,
+            }), 400
+
+        # Mandatory fresh security re-evaluation — approval cannot bypass hard BLOCK rules
+        fresh_decision = current_app.policy_engine.evaluate(
+            stored_prompt,
+            source_trust="UNTRUSTED_USER",
+        )
+        fresh_dec_name = _decision_name(fresh_decision)
+        if fresh_dec_name == "BLOCK":
+            return jsonify({
+                "status": "BLOCKED_ON_REEVALUATION",
+                "request_id": request_id,
+                "risk_score": fresh_decision.risk_score,
+                "policy_decision": fresh_dec_name,
+                "error": "Fresh security re-evaluation classified this request as BLOCK; cannot forward to Gemini.",
+                "gemini_called": False,
+            }), 403
+
+        forward_prompt = fresh_decision.effective_prompt or stored_prompt
+        gemini_called = False
+        ai_response = None
+        llm_error = None
+        output_security_meta = None
+
         try:
-            current_app.email_service.notify_security_event(
-                event_type="APPROVAL_APPROVED",
-                request_id=request_id,
-                risk_score=fresh_decision.risk_score,
-                policy_decision="ALLOW_APPROVED",
-                prompt_preview=stored_prompt[:160],
-                triggered_rules=fresh_decision.triggered_indicators,
-            )
-        except Exception:
-            pass
+            gemini_called = True
+            llm_res = current_app.gemini_service.generate_chat_response(prompt=forward_prompt)
+            if isinstance(llm_res, dict) and llm_res.get("success"):
+                ai_response, output_security_meta = _apply_output_security(
+                    request_id=request_id,
+                    source_app=str(record.get("source_app") or "APPROVAL_QUEUE"),
+                    raw_text=llm_res.get("response_text"),
+                )
+                resp_status = (
+                    "OUTPUT_BLOCKED"
+                    if output_security_meta and output_security_meta.get("action_taken") == "BLOCKED"
+                    else "APPROVED_AND_COMPLETED"
+                )
+            else:
+                llm_error = (
+                    llm_res.get("error", "Unknown Gemini error.")
+                    if isinstance(llm_res, dict)
+                    else "Invalid Gemini response."
+                )
+                resp_status = "APPROVED_LLM_ERROR"
+        except Exception as exc:
+            llm_error = str(exc)
+            resp_status = "APPROVED_LLM_ERROR"
 
-    return jsonify({
-        "status": "APPROVED",
-        "request_id": request_id,
-        "reviewed_by": reviewer,
-        "policy_decision": "ALLOW_APPROVED",
-        "reevaluated_decision": fresh_dec_name,
-        "risk_score": fresh_decision.risk_score,
-        "gemini_called": gemini_called,
-        "ai_response": ai_response,
-        "llm_error": llm_error,
-    })
+        reviewer = session.get("admin_user") or "admin"
+        review_notes = str(data.get("notes") or data.get("reason") or "Approved after fresh re-evaluation.").strip()
+        updated = current_app.oracle_db.approve_flagged_request(
+            request_id,
+            gemini_called=gemini_called,
+            llm_model=current_app.gemini_service.model,
+            response_status=resp_status,
+            explanation_note=review_notes,
+            reviewer=reviewer,
+            reeval_decision=fresh_dec_name,
+            reeval_score=fresh_decision.risk_score,
+        )
+        if not updated:
+            return jsonify({
+                "status": "APPROVAL_CONFLICT",
+                "error": "Could not update flagged request in database (possibly already reviewed).",
+                "gemini_called": False,
+            }), 409
+
+        if hasattr(current_app, "email_service"):
+            try:
+                current_app.email_service.notify_security_event(
+                    event_type="APPROVAL_APPROVED",
+                    request_id=request_id,
+                    risk_score=fresh_decision.risk_score,
+                    policy_decision="ALLOW_APPROVED",
+                    prompt_preview=stored_prompt[:160],
+                    triggered_rules=fresh_decision.triggered_indicators,
+                )
+            except Exception:
+                pass
+
+        return jsonify({
+            "status": "APPROVED",
+            "request_id": request_id,
+            "reviewed_by": reviewer,
+            "policy_decision": "ALLOW_APPROVED",
+            "reevaluated_decision": fresh_dec_name,
+            "risk_score": fresh_decision.risk_score,
+            "gemini_called": gemini_called,
+            "ai_response": ai_response,
+            "output_security": output_security_meta,
+            "llm_error": llm_error,
+        })
+    finally:
+        with _review_guard_lock:
+            _in_flight_reviews.discard(request_id)
 
 
 @api_bp.route("/reject", methods=["POST"])
@@ -844,42 +1404,55 @@ def reject_request_endpoint():
     if not request_id:
         return jsonify({"status": "BAD_REQUEST", "error": "request_id is required.", "gemini_called": False}), 400
 
-    record = current_app.oracle_db.get_security_request_by_id(request_id)
-    if not record:
-        return jsonify({"status": "NOT_FOUND", "error": f"Request '{request_id}' not found.", "gemini_called": False}), 404
+    with _review_guard_lock:
+        if request_id in _in_flight_reviews:
+            return jsonify({
+                "status": "REVIEW_IN_PROGRESS",
+                "error": "Approval or rejection for this request is already in progress.",
+                "gemini_called": False,
+            }), 409
+        _in_flight_reviews.add(request_id)
 
-    if int(record.get("is_approved") or 0) != 0 or str(record.get("policy_decision") or "").upper() in ("ALLOW_APPROVED", "REJECTED"):
-        return jsonify({"status": "ALREADY_REVIEWED", "error": "Request has already been reviewed.", "gemini_called": False}), 409
+    try:
+        record = current_app.oracle_db.get_security_request_by_id(request_id)
+        if not record:
+            return jsonify({"status": "NOT_FOUND", "error": f"Request '{request_id}' not found.", "gemini_called": False}), 404
 
-    if str(record.get("policy_decision") or "").upper() != "FLAG":
-        return jsonify({"status": "NOT_REJECTABLE", "error": "Only FLAG requests can be rejected via review queue.", "gemini_called": False}), 403
+        if int(record.get("is_approved") or 0) != 0 or str(record.get("policy_decision") or "").upper() in ("ALLOW_APPROVED", "REJECTED"):
+            return jsonify({"status": "ALREADY_REVIEWED", "error": "Request has already been reviewed.", "gemini_called": False}), 409
 
-    reviewer = session.get("admin_user") or "admin"
-    ok = current_app.oracle_db.reject_flagged_request(request_id, reason=reason, reviewer=reviewer)
-    if not ok:
-        return jsonify({"status": "REJECT_CONFLICT", "error": "Could not reject request.", "gemini_called": False}), 409
+        if str(record.get("policy_decision") or "").upper() != "FLAG":
+            return jsonify({"status": "NOT_REJECTABLE", "error": "Only FLAG requests can be rejected via review queue.", "gemini_called": False}), 403
 
-    if hasattr(current_app, "email_service"):
-        try:
-            current_app.email_service.notify_security_event(
-                event_type="APPROVAL_REJECTED",
-                request_id=request_id,
-                risk_score=float(record.get("risk_score") or 0.0),
-                policy_decision="REJECTED",
-                prompt_preview=str(record.get("prompt_snippet") or ""),
-                triggered_rules=record.get("triggered_rules") or [],
-            )
-        except Exception:
-            pass
+        reviewer = session.get("admin_user") or "admin"
+        ok = current_app.oracle_db.reject_flagged_request(request_id, reason=reason, reviewer=reviewer)
+        if not ok:
+            return jsonify({"status": "REJECT_CONFLICT", "error": "Could not reject request.", "gemini_called": False}), 409
 
-    return jsonify({
-        "status": "REJECTED",
-        "request_id": request_id,
-        "reviewed_by": reviewer,
-        "policy_decision": "REJECTED",
-        "reason": reason,
-        "gemini_called": False,
-    })
+        if hasattr(current_app, "email_service"):
+            try:
+                current_app.email_service.notify_security_event(
+                    event_type="APPROVAL_REJECTED",
+                    request_id=request_id,
+                    risk_score=float(record.get("risk_score") or 0.0),
+                    policy_decision="REJECTED",
+                    prompt_preview=str(record.get("prompt_snippet") or ""),
+                    triggered_rules=record.get("triggered_rules") or [],
+                )
+            except Exception:
+                pass
+
+        return jsonify({
+            "status": "REJECTED",
+            "request_id": request_id,
+            "reviewed_by": reviewer,
+            "policy_decision": "REJECTED",
+            "reason": reason,
+            "gemini_called": False,
+        })
+    finally:
+        with _review_guard_lock:
+            _in_flight_reviews.discard(request_id)
 
 
 # -----------------------------------------------------------------------------
@@ -959,6 +1532,71 @@ def toggle_rule_endpoint():
     })
 
 
+@api_bp.route("/rules/update", methods=["POST"])
+@require_api_key
+@require_admin
+def update_rule_endpoint():
+    """Validate and update permitted detection rule configuration (severity, weight, description, enabled)."""
+    data = request.get_json(silent=True) or {}
+    rule_id = str(data.get("rule_id") or "").strip()
+    if not rule_id:
+        return jsonify({"error": "Bad Request", "message": "rule_id is required."}), 400
+
+    engine = getattr(current_app, "detection_engine", None)
+    if engine and not engine.has_rule(rule_id):
+        return jsonify({"error": "Not Found", "message": f"Unknown rule_id: {rule_id}"}), 404
+
+    severity = data.get("severity")
+    if severity is not None:
+        severity = str(severity).strip().upper()
+        if severity not in {"CRITICAL", "HIGH", "MEDIUM", "LOW"}:
+            return jsonify({"error": "Bad Request", "message": "severity must be CRITICAL, HIGH, MEDIUM, or LOW."}), 400
+
+    weight = data.get("weight")
+    if weight is not None:
+        try:
+            weight = float(weight)
+            if not (1.0 <= weight <= 100.0):
+                raise ValueError()
+        except (TypeError, ValueError):
+            return jsonify({"error": "Bad Request", "message": "weight must be between 1 and 100."}), 400
+
+    description = data.get("description")
+    if description is not None:
+        description = str(description).strip()
+        if not description or len(description) > 500:
+            return jsonify({"error": "Bad Request", "message": "description must be 1 to 500 characters."}), 400
+
+    is_enabled = data.get("is_enabled")
+    if is_enabled is not None and not isinstance(is_enabled, bool):
+        return jsonify({"error": "Bad Request", "message": "is_enabled must be a boolean."}), 400
+
+    if severity is None and weight is None and description is None and is_enabled is None:
+        return jsonify({"error": "Bad Request", "message": "Provide at least one field to update."}), 400
+
+    engine_ok = (
+        engine.update_rule(rule_id, severity=severity, weight=weight, description=description, is_enabled=is_enabled)
+        if engine
+        else True
+    )
+    db_fn = getattr(current_app.oracle_db, "update_detection_rule", None)
+    db_ok = (
+        db_fn(rule_id, severity=severity, weight=weight, description=description, is_enabled=is_enabled)
+        if callable(db_fn)
+        else False
+    )
+
+    reviewer = session.get("admin_user") or "admin"
+    current_app.logger.info("Rule %s updated by %s (severity=%s, weight=%s, enabled=%s)", rule_id, reviewer, severity, weight, is_enabled)
+
+    return jsonify({
+        "status": "SUCCESS" if (engine_ok or db_ok) else "FAILED",
+        "rule_id": rule_id,
+        "updated_by": reviewer,
+        "persisted_to_oracle": bool(db_ok),
+    })
+
+
 @api_bp.route("/rules/sync", methods=["POST"])
 @require_api_key
 @require_admin
@@ -972,14 +1610,34 @@ def sync_rules_endpoint():
 # 9. Log Export — CSV and JSON
 # -----------------------------------------------------------------------------
 
+def _logs_query_kwargs(page: int = 1, per_page: int = 1000) -> dict:
+    """Builds filtered get_security_logs keyword args from query params."""
+    log_kwargs = {
+        "page": page,
+        "per_page": per_page,
+        "decision_filter": request.args.get("decision", "ALL"),
+        "risk_level_filter": request.args.get("risk_level", "ALL"),
+        "search_query": request.args.get("search", ""),
+    }
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+    if date_from or date_to:
+        import inspect
+        sig = inspect.signature(current_app.oracle_db.get_security_logs)
+        if "date_from" in sig.parameters and date_from:
+            log_kwargs["date_from"] = date_from
+        if "date_to" in sig.parameters and date_to:
+            log_kwargs["date_to"] = date_to
+    return log_kwargs
+
+
 @api_bp.route("/export/logs/csv", methods=["GET"])
 @require_api_key
 def export_logs_csv():
     """Exports Oracle security logs as CSV."""
 
     result = current_app.oracle_db.get_security_logs(
-        page=1,
-        per_page=1000
+        **_logs_query_kwargs(page=1, per_page=1000)
     )
 
     logs = result.get("logs", [])
@@ -1034,8 +1692,7 @@ def export_logs_json():
     """Exports Oracle security logs as JSON."""
 
     result = current_app.oracle_db.get_security_logs(
-        page=1,
-        per_page=1000
+        **_logs_query_kwargs(page=1, per_page=1000)
     )
 
     return Response(
@@ -1157,7 +1814,6 @@ def update_settings_endpoint():
     ).strip()
 
     if not gemini_model:
-        gemini_model = "gemini-3.5-flash"
         return jsonify({"error": "Bad Request", "message": "gemini_model must be non-empty."}), 400
 
     smtp_port = data.get("smtp_port", current_app.config.get("SMTP_PORT", 587))
@@ -1179,6 +1835,15 @@ def update_settings_endpoint():
         if invalid_recp:
             return jsonify({"error": "Bad Request", "message": f"Invalid alert_recipients: {', '.join(invalid_recp)}"}), 400
 
+    output_sec_policy = str(
+        data.get("output_security_policy", current_app.config.get("OUTPUT_SECURITY_POLICY", "REDACT"))
+    ).strip().upper()
+    if output_sec_policy not in {"REDACT", "BLOCK", "FLAG", "ALLOW"}:
+        return jsonify({
+            "error": "Bad Request",
+            "message": "output_security_policy must be REDACT, BLOCK, FLAG, or ALLOW."
+        }), 400
+
     # Apply updates to live Flask config & runtime objects
     updates = {
         "THRESHOLD_ALLOW_MAX": allow_max,
@@ -1188,6 +1853,7 @@ def update_settings_endpoint():
         "MAX_CONTENT_LENGTH": max_mb * 1024 * 1024,
         "GEMINI_MODEL": gemini_model,
         "GEMINI_TIMEOUT_MS": gemini_timeout_ms,
+        "OUTPUT_SECURITY_POLICY": output_sec_policy,
         "SMTP_PORT": smtp_port,
         "SMTP_FROM_EMAIL": smtp_from,
         "ALERT_RECIPIENTS": alert_recipients,
@@ -1387,7 +2053,9 @@ def upload_file_endpoint():
     """Extracts uploaded content and evaluates it through the gateway."""
 
     start_time = time.time()
-    request_id = f"file_{uuid.uuid4().hex[:16]}"
+    raw_req_id = request.form.get("request_id") if request.form else None
+    request_id = normalize_request_id(raw_req_id, prefix="file")
+    broker = _get_event_broker()
 
     if "file" not in request.files:
         return jsonify({
@@ -1435,9 +2103,37 @@ def upload_file_endpoint():
         }), 400
 
     extracted_text = extraction.get("extracted_text", "")
+    broker.start_trace(
+        request_id,
+        source_app="FILE_UPLOAD",
+        prompt_preview=f"[{filename}] {extracted_text[:200]}" if extracted_text else f"[{filename}] (no extracted text)",
+        privacy_redact=_trace_privacy_redact(),
+    )
+    broker.emit(
+        request_id,
+        "RECEIVED",
+        "COMPLETED",
+        f"Uploaded file '{filename}' (.{extension}), extracted {len(extracted_text)} chars.",
+        duration_ms=0.0,
+        next_destination="Prompt Preprocessor",
+        metadata={
+            "request_id": request_id,
+            "mode": "FILE_UPLOAD",
+            "filename": filename,
+            "file_type": extension,
+            "source_trust": "UNTRUSTED_FILE",
+            "char_count": len(extracted_text),
+            "ocr_used": bool(extraction.get("ocr_used", False)),
+            "ocr_engine": extraction.get("ocr_engine"),
+        },
+    )
 
     # Return metadata-only validation if image contained no readable OCR text.
     if not extracted_text:
+        for st_id in ("PREPROCESSOR", "LAYER_1", "LAYER_2", "LAYER_3", "LAYER_4", "AI_ANALYZER", "RISK_SCORER", "POLICY_ENGINE", "DOWNSTREAM_EXEC", "OUTPUT_GUARD"):
+            broker.emit(request_id, st_id, "SKIPPED", "Skipped: image contained no readable OCR text.")
+        broker.emit(request_id, "LOG_RESPONSE", "COMPLETED", "Returned OCR extraction metadata cleanly.")
+        broker.finish_trace(request_id, {"mode": "FILE_UPLOAD", "policy_decision": "ALLOW", "gemini_called": False, "oracle_logged": False})
         return jsonify({
             "success": True,
             "request_id": request_id,
@@ -1453,12 +2149,18 @@ def upload_file_endpoint():
     try:
         decision = current_app.policy_engine.evaluate(
             extracted_text,
-            source_trust="UNTRUSTED_FILE"
+            source_trust="UNTRUSTED_FILE",
+            event_callback=broker.make_callback(request_id),
         )
     except Exception:
         current_app.logger.exception(
             "File security analysis failed."
         )
+        broker.emit(request_id, "POLICY_ENGINE", "FAILED", "File security evaluation failed; failing closed.")
+        broker.emit(request_id, "DOWNSTREAM_EXEC", "BLOCKED", "Fail-closed: Gemini was NOT called.")
+        broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because no LLM output was generated.")
+        broker.emit(request_id, "LOG_RESPONSE", "FAILED", "Aborted during document security analysis.")
+        broker.finish_trace(request_id, {"mode": "FILE_UPLOAD", "policy_decision": "BLOCK", "gemini_called": False, "oracle_logged": False})
 
         return jsonify({
             "success": False,
@@ -1474,6 +2176,7 @@ def upload_file_endpoint():
     gemini_called = False
     ai_response = None
     llm_error = None
+    output_security_meta = None
 
     decision_name = _decision_name(decision)
     explicitly_allowed = _explicitly_allowed(decision)
@@ -1491,16 +2194,60 @@ def upload_file_endpoint():
             + decision.effective_prompt
         )
 
+        t_llm = time.perf_counter()
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "PROCESSING",
+            f"Document verified safe ({decision_name}); forwarding to Google Gemini for passive summary.",
+            next_destination="Output Security Guard",
+        )
         try:
             gemini_called = True
 
             llm_result = current_app.gemini_service.generate_chat_response(
                 prompt=analysis_prompt
             )
+            llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
 
             if isinstance(llm_result, dict) and llm_result.get("success"):
-                ai_response = llm_result.get("response_text")
-                response_status = "COMPLETED"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "COMPLETED",
+                    f"Document analyzed by Google Gemini ({current_app.gemini_service.model}) in {llm_ms} ms.",
+                    duration_ms=llm_ms,
+                    next_destination="Output Security Guard",
+                    metadata={"gemini_called": True, "llm_model": current_app.gemini_service.model},
+                )
+                t_out = time.perf_counter()
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "PROCESSING",
+                    "Inspecting AI document analysis output for sensitive leaks or unsafe content.",
+                    next_destination="Final Response and Security Logging",
+                )
+                ai_response, output_security_meta = _apply_output_security(
+                    request_id=request_id,
+                    source_app="FILE_UPLOAD",
+                    raw_text=llm_result.get("response_text"),
+                )
+                out_ms = round((time.perf_counter() - t_out) * 1000.0, 2)
+                response_status = (
+                    "OUTPUT_BLOCKED"
+                    if output_security_meta and output_security_meta.get("action_taken") == "BLOCKED"
+                    else "COMPLETED"
+                )
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "BLOCKED" if response_status == "OUTPUT_BLOCKED" else "COMPLETED",
+                    f"Output Security Guard check finished: action={output_security_meta.get('action_taken', 'ALLOW')}.",
+                    duration_ms=out_ms,
+                    findings=list(output_security_meta.get("findings") or []),
+                    metadata=dict(output_security_meta or {}),
+                )
             else:
                 llm_error = (
                     llm_result.get("error", "Unknown Gemini error.")
@@ -1508,27 +2255,99 @@ def upload_file_endpoint():
                     else "Invalid response from Gemini service."
                 )
                 response_status = "LLM_ERROR"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "FAILED",
+                    f"Gemini document analysis failed: {llm_error}",
+                    duration_ms=llm_ms,
+                    metadata={"gemini_called": True, "llm_error": llm_error},
+                )
+                broker.emit(
+                    request_id,
+                    "OUTPUT_GUARD",
+                    "SKIPPED",
+                    "Skipped because Gemini returned an error.",
+                    duration_ms=0.0,
+                )
 
         except Exception as exc:
+            llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
             current_app.logger.exception(
                 "Gemini file analysis failed."
             )
             llm_error = str(exc)
             response_status = "LLM_ERROR"
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "FAILED",
+                f"Gemini raised exception: {llm_error}",
+                duration_ms=llm_ms,
+            )
+            broker.emit(
+                request_id,
+                "OUTPUT_GUARD",
+                "SKIPPED",
+                "Skipped because Gemini did not return output.",
+                duration_ms=0.0,
+            )
 
     elif decision.requires_approval:
         response_status = "PENDING_APPROVAL"
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "WAITING",
+            f"Uploaded document FLAGGED and held for Admin Approval (Request ID: {request_id}, Risk: {decision.risk_score}/100).",
+            duration_ms=0.0,
+            next_destination="Administrator Approval (/approvals)",
+            findings=list(decision.triggered_indicators),
+            metadata={"approval_status": "PENDING_APPROVAL", "gemini_called": False, "risk_score": decision.risk_score, "request_id": request_id},
+        )
+        broker.emit(
+            request_id,
+            "OUTPUT_GUARD",
+            "SKIPPED",
+            "Skipped because flagged document was quarantined before calling Gemini.",
+            duration_ms=0.0,
+        )
 
     else:
         response_status = "BLOCKED_BY_POLICY"
+        broker.emit(
+            request_id,
+            "DOWNSTREAM_EXEC",
+            "BLOCKED",
+            f"Uploaded document BLOCKED due to indirect prompt injection / risk policy ({decision.risk_score}/100).",
+            duration_ms=0.0,
+            findings=list(decision.triggered_indicators),
+            metadata={"gemini_called": False, "blocked": True},
+        )
+        broker.emit(
+            request_id,
+            "OUTPUT_GUARD",
+            "SKIPPED",
+            "Skipped because blocked document never reached Gemini.",
+            duration_ms=0.0,
+        )
 
     execution_time_ms = round(
         (time.time() - start_time) * 1000,
         2
     )
 
+    t_log = time.perf_counter()
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "PROCESSING",
+        "Recording file security inspection event in Oracle SECURITY_REQUESTS.",
+    )
+    oracle_logged = False
     try:
-        current_app.oracle_db.log_security_request(
+        log_full = current_app.config.get("PRIVACY_LOG_FULL_PROMPT", False)
+        oracle_logged = bool(current_app.oracle_db.log_security_request(
             request_id=request_id,
             source_app="FILE_UPLOAD",
             client_ip=request.remote_addr or "127.0.0.1",
@@ -1555,12 +2374,16 @@ def upload_file_endpoint():
             ),
             response_status=response_status,
             execution_time_ms=execution_time_ms,
-            log_full_prompt=current_app.config.get(
-                "PRIVACY_LOG_FULL_PROMPT",
-                False
+            log_full_prompt=log_full
+        ))
+        if oracle_logged and decision_name == "FLAG" and not log_full and hasattr(current_app.oracle_db, "store_quarantined_prompt"):
+            current_app.oracle_db.store_quarantined_prompt(
+                request_id=request_id,
+                raw_prompt=extracted_text,
+                secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
             )
-        )
     except Exception:
+        oracle_logged = False
         current_app.logger.exception(
             "File security audit record could not be saved."
         )
@@ -1579,6 +2402,35 @@ def upload_file_endpoint():
         except Exception:
             pass
 
+    log_ms = round((time.perf_counter() - t_log) * 1000.0, 2)
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "COMPLETED" if oracle_logged else "FAILED",
+        (
+            f"Recorded file scan '{request_id}' in Oracle SECURITY_REQUESTS."
+            if oracle_logged
+            else "File decision enforced, but Oracle DB persistence failed (Oracle unavailable)."
+        ),
+        duration_ms=log_ms,
+        metadata={"oracle_logged": oracle_logged, "request_id": request_id, "execution_time_ms": execution_time_ms},
+    )
+    broker.finish_trace(
+        request_id,
+        {
+            "mode": "FILE_UPLOAD",
+            "filename": filename,
+            "policy_decision": decision_name,
+            "risk_score": decision.risk_score,
+            "risk_level": decision.risk_level,
+            "gemini_called": gemini_called,
+            "oracle_logged": oracle_logged,
+            "response_status": response_status,
+            "llm_error": llm_error,
+            "execution_time_ms": execution_time_ms,
+        },
+    )
+
     return jsonify({
         "success": True,
         "request_id": request_id,
@@ -1594,7 +2446,10 @@ def upload_file_endpoint():
         "is_permitted": decision.is_permitted,
         "requires_approval": decision.requires_approval,
         "gemini_called": gemini_called,
+        "oracle_logged": oracle_logged,
+        "trace_url": f"/api/traces/{request_id}",
         "ai_response": ai_response,
+        "output_security": output_security_meta,
         "llm_error": llm_error,
         "response_status": response_status,
         "explanation": decision.explanation,

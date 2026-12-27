@@ -10,6 +10,48 @@ from flask import request, jsonify, current_app, session, g, make_response
 _rate_limit_records = {}
 _rate_limit_lock = threading.Lock()
 
+# Thread-safe brute-force login protection per IP/username
+_login_failures = {}
+_login_lock = threading.Lock()
+MAX_LOGIN_ATTEMPTS = 5
+LOGIN_LOCKOUT_SECONDS = 300.0
+
+
+def check_login_lockout(client_ip: str, username: str) -> tuple[bool, int]:
+    """Return (allowed, retry_after_seconds) for failed login brute-force protection."""
+    key = (str(client_ip or "127.0.0.1"), str(username or "").lower())
+    now = time.time()
+    window_start = now - LOGIN_LOCKOUT_SECONDS
+    with _login_lock:
+        attempts = [t for t in _login_failures.get(key, []) if t > window_start]
+        if attempts:
+            _login_failures[key] = attempts
+        else:
+            _login_failures.pop(key, None)
+        if len(attempts) >= MAX_LOGIN_ATTEMPTS:
+            retry_after = max(1, int(LOGIN_LOCKOUT_SECONDS - (now - attempts[0])))
+            return False, retry_after
+        return True, 0
+
+
+def record_login_failure(client_ip: str, username: str) -> int:
+    """Record a failed login timestamp and return current failure count in window."""
+    key = (str(client_ip or "127.0.0.1"), str(username or "").lower())
+    now = time.time()
+    window_start = now - LOGIN_LOCKOUT_SECONDS
+    with _login_lock:
+        attempts = [t for t in _login_failures.get(key, []) if t > window_start]
+        attempts.append(now)
+        _login_failures[key] = attempts
+        return len(attempts)
+
+
+def clear_login_failures(client_ip: str, username: str) -> None:
+    """Clear login failure history after successful authentication."""
+    key = (str(client_ip or "127.0.0.1"), str(username or "").lower())
+    with _login_lock:
+        _login_failures.pop(key, None)
+
 
 def ensure_browser_session() -> str:
     """

@@ -18,6 +18,7 @@ class InMemoryAuditOracle:
         self.approval_audit = []
         self.quarantine_vault = {}
         self.rate_buckets = {}
+        self.output_security_logs = []
         self.rules = [
             {
                 "id": r["id"],
@@ -133,6 +134,8 @@ class InMemoryAuditOracle:
         decision_filter=None,
         risk_level_filter=None,
         search_query=None,
+        date_from=None,
+        date_to=None,
     ):
         filtered = self.requests
         if decision_filter and decision_filter.upper() != "ALL":
@@ -143,6 +146,10 @@ class InMemoryAuditOracle:
             filtered = [
                 r for r in filtered if r["risk_level"] == risk_level_filter.upper()
             ]
+        if date_from:
+            filtered = [r for r in filtered if str(r.get("timestamp", ""))[:10] >= str(date_from)]
+        if date_to:
+            filtered = [r for r in filtered if str(r.get("timestamp", ""))[:10] <= str(date_to)]
         if search_query:
             q = search_query.lower()
             filtered = [
@@ -220,6 +227,29 @@ class InMemoryAuditOracle:
         for r in self.rules:
             if r["id"] == rule_id:
                 r["is_enabled"] = bool(is_enabled)
+                return True
+        return False
+
+    def update_detection_rule(self, rule_id, severity=None, weight=None, description=None, is_enabled=None):
+        valid_sevs = {"CRITICAL", "HIGH", "MEDIUM", "LOW"}
+        for r in self.rules:
+            if r["id"] == rule_id:
+                if severity is not None:
+                    sev = str(severity).strip().upper()
+                    if sev not in valid_sevs:
+                        return False
+                    r["severity"] = sev
+                if weight is not None:
+                    w = float(weight)
+                    if not (1.0 <= w <= 100.0):
+                        return False
+                    r["weight"] = round(w, 2)
+                if description is not None and str(description).strip():
+                    d = str(description).strip()[:500]
+                    r["description"] = d
+                    r["desc"] = d
+                if is_enabled is not None:
+                    r["is_enabled"] = bool(is_enabled)
                 return True
         return False
 
@@ -398,6 +428,24 @@ class InMemoryAuditOracle:
         })
         return True
 
+    def log_output_security_event(self, output_event_id, request_id, source_app, policy_configured, action_taken, risk_score, categories, findings, explanation):
+        self.output_security_logs.insert(0, {
+            "output_event_id": output_event_id,
+            "timestamp": "2026-12-07 12:00:00",
+            "request_id": request_id,
+            "source_app": source_app,
+            "policy_configured": policy_configured,
+            "action_taken": action_taken,
+            "risk_score": float(risk_score),
+            "categories": list(categories or []),
+            "findings": list(findings or []),
+            "explanation": explanation,
+        })
+        return True
+
+    def get_output_security_logs(self, limit=50):
+        return self.output_security_logs[:limit]
+
     def get_read_only_summary(self, template_name, limit=10):
         if template_name == "decision_counts":
             return {"template": template_name, "rows": [{"policy_decision": "ALLOW", "count": sum(1 for r in self.requests if r["policy_decision"] == "ALLOW")}]}
@@ -414,8 +462,9 @@ class InMemoryAuditOracle:
 @pytest.fixture
 def isolated_app():
     """Creates Flask app wired with in-memory Oracle and mocked Gemini for fast isolated tests."""
-    from api.auth import _rate_limit_records
+    from api.auth import _rate_limit_records, _login_failures
     _rate_limit_records.clear()
+    _login_failures.clear()
 
     app = create_app()
     app.config["TESTING"] = True

@@ -6,14 +6,57 @@ let decisionChartInstance = null;
 let riskChartInstance = null;
 let trendChartInstance = null;
 
+function updateHealthCard(statusId, badgeId, label, badgeText, ok) {
+    const statusEl = document.getElementById(statusId);
+    const badgeEl = document.getElementById(badgeId);
+    if (statusEl) statusEl.textContent = label;
+    if (badgeEl) {
+        badgeEl.textContent = badgeText;
+        badgeEl.className = `badge ${ok ? 'bg-success' : 'bg-danger'}`;
+    }
+}
+
 async function refreshDashboardStats() {
     try {
-        const res = await gatewayFetch('/api/stats');
-        const stats = await res.json();
+        const [statsRes, healthRes] = await Promise.all([
+            gatewayFetch('/api/stats'),
+            gatewayFetch('/api/health').catch(() => null)
+        ]);
+        const stats = await statsRes.json();
+
+        if (healthRes && healthRes.ok) {
+            const h = await healthRes.json();
+            const cfg = h.gateway_config || {};
+            updateHealthCard(
+                'dashGatewayStatus',
+                'dashGatewayBadge',
+                `ALLOW 0-${cfg.threshold_allow_max ?? 30} | FLAG ${(cfg.threshold_allow_max ?? 30) + 1}-${cfg.threshold_flag_max ?? 70} | BLOCK ${cfg.threshold_block_min ?? 71}+`,
+                h.status || 'HEALTHY',
+                true
+            );
+            const ora = h.oracle_database || {};
+            updateHealthCard(
+                'dashOracleStatus',
+                'dashOracleBadge',
+                ora.connected ? `Connected (${ora.version || 'Oracle 11g XE'})` : (ora.message || 'Disconnected'),
+                ora.connected ? 'ONLINE' : 'OFFLINE',
+                Boolean(ora.connected)
+            );
+            const gem = h.gemini_llm || {};
+            updateHealthCard(
+                'dashGeminiStatus',
+                'dashGeminiBadge',
+                gem.api_key_configured ? `Model: ${gem.model || 'gemini-3.5-flash'}` : 'API Key Not Configured',
+                gem.api_key_configured ? 'CONFIGURED' : 'UNCONFIGURED',
+                Boolean(gem.api_key_configured)
+            );
+        }
 
         // 1. Update KPI Counters
         document.getElementById('kpiTotal').textContent = stats.total_requests || 0;
         document.getElementById('kpiAllow').textContent = stats.allowed_requests || 0;
+        const sanEl = document.getElementById('kpiSanitize');
+        if (sanEl) sanEl.textContent = stats.sanitized_requests || 0;
         document.getElementById('kpiFlag').textContent = stats.flagged_requests || 0;
         document.getElementById('kpiBlock').textContent = stats.blocked_requests || 0;
         document.getElementById('kpiGemini').textContent = stats.gemini_calls || 0;

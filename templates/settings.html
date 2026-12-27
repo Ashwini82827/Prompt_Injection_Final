@@ -234,13 +234,22 @@
                     </label>
                 </div>
                 <div class="row g-2 mb-3">
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small text-muted" for="rateLimitInput">Rate Limit (req / min):</label>
                         <input type="number" id="rateLimitInput" class="form-control form-control-sm" min="1" max="10000" value="{{ safe_config.rate_limit_per_minute }}">
                     </div>
-                    <div class="col-md-6">
+                    <div class="col-md-4">
                         <label class="form-label small text-muted" for="maxUploadMbInput">Max Upload Size (MB):</label>
                         <input type="number" id="maxUploadMbInput" class="form-control form-control-sm" min="1" max="64" value="{{ safe_config.max_upload_size_mb }}">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small text-muted" for="outputSecurityPolicySelect">AI Output Policy:</label>
+                        <select id="outputSecurityPolicySelect" class="form-select form-select-sm">
+                            <option value="REDACT" {% if safe_config.output_security_policy == 'REDACT' %}selected{% endif %}>REDACT</option>
+                            <option value="BLOCK" {% if safe_config.output_security_policy == 'BLOCK' %}selected{% endif %}>BLOCK</option>
+                            <option value="FLAG" {% if safe_config.output_security_policy == 'FLAG' %}selected{% endif %}>FLAG</option>
+                            <option value="ALLOW" {% if safe_config.output_security_policy == 'ALLOW' %}selected{% endif %}>ALLOW (Log Only)</option>
+                        </select>
                     </div>
                 </div>
 
@@ -358,6 +367,7 @@
             max_upload_size_mb: parseInt(document.getElementById('maxUploadMbInput').value, 10),
             gemini_model: document.getElementById('geminiModelInput').value.trim(),
             gemini_timeout_ms: parseInt(document.getElementById('geminiTimeoutInput').value, 10),
+            output_security_policy: document.getElementById('outputSecurityPolicySelect').value,
             auto_approve_flagged: document.getElementById('autoApproveCheck').checked,
             privacy_log_full_prompt: document.getElementById('privacyLogCheck').checked,
             tools_enabled: document.getElementById('toolsEnabledCheck').checked,
@@ -494,6 +504,12 @@
 
     const IS_ADMIN_SETTINGS = {{ 'true' if is_admin else 'false' }};
 
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+    }
+
     async function loadRbacUsers() {
         const tbody = document.getElementById('rbacUsersTableBody');
         if (!tbody || !IS_ADMIN_SETTINGS) return;
@@ -504,7 +520,7 @@
             const users = data.users || [];
             tbody.innerHTML = users.length === 0
                 ? '<tr><td colspan="4" class="text-center text-muted small">No users seeded.</td></tr>'
-                : users.map(u => `<tr><td class="font-monospace small text-info">${u.username}</td><td><span class="badge bg-dark border border-secondary">${u.role}</span></td><td>${u.is_active ? 'Yes' : 'No'}</td><td class="small text-muted">${u.created_at}</td></tr>`).join('');
+                : users.map(u => `<tr><td class="font-monospace small text-info">${escapeHtml(u.username)}</td><td><span class="badge bg-dark border border-secondary">${escapeHtml(u.role)}</span></td><td>${u.is_active ? 'Yes' : 'No'}</td><td class="small text-muted">${escapeHtml(u.created_at)}</td></tr>`).join('');
         } catch (e) {
             console.debug('RBAC load skipped:', e);
         }

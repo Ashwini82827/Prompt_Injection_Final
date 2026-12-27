@@ -4,6 +4,7 @@ import io
 import json
 import os
 import logging
+import shutil
 import zipfile
 from html.parser import HTMLParser
 
@@ -223,20 +224,42 @@ class FileAnalyzer:
                 "error": f"Unable to process uploaded file: {type(exc).__name__}: {exc}"
             }
 
+    @staticmethod
+    def _resolve_tesseract_cmd() -> str:
+        """Locate tesseract executable from TESSERACT_CMD, PATH, or default Windows paths."""
+        env_cmd = os.getenv("TESSERACT_CMD", "").strip()
+        if env_cmd and os.path.exists(env_cmd):
+            return env_cmd
+        which_cmd = shutil.which("tesseract")
+        if which_cmd:
+            return which_cmd
+        for candidate in (
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        ):
+            if os.path.exists(candidate):
+                return candidate
+        return ""
+
     def _extract_image_ocr(self, img_bytes: bytes, mime_type: str):
         """Extract visible text from validated images using pytesseract or Gemini Vision OCR."""
+        tesseract_ran = False
         # 1. Optional local Tesseract OCR if both pytesseract & binary are available
         try:
             import pytesseract  # type: ignore
-            with Image.open(io.BytesIO(img_bytes)) as pil_img:
-                txt = (pytesseract.image_to_string(pil_img) or "").strip()
-            if txt:
-                return txt, "PYTESSERACT", "Text extracted via Tesseract OCR."
-            return "", "PYTESSERACT", "Image validated; no readable text detected via OCR."
+            cmd = self._resolve_tesseract_cmd()
+            if cmd:
+                pytesseract.pytesseract.tesseract_cmd = cmd
+            if cmd or shutil.which("tesseract"):
+                tesseract_ran = True
+                with Image.open(io.BytesIO(img_bytes)) as pil_img:
+                    txt = (pytesseract.image_to_string(pil_img) or "").strip()
+                if txt:
+                    return txt, "PYTESSERACT", "Text extracted via Tesseract OCR."
         except Exception:
             pass
 
-        # 2. Gemini Vision OCR when a real Gemini client is available
+        # 2. Gemini Vision OCR when a real Gemini client is available (or local OCR found no text)
         if self.gemini_service is not None and getattr(self.gemini_service, "client", None) is not None:
             res = self.gemini_service.extract_text_from_image_bytes(
                 img_bytes,
@@ -250,6 +273,9 @@ class FileAnalyzer:
                     res.get("message", "Vision OCR completed.")
                 )
             return "", "GEMINI_VISION", res.get("error") or "Vision OCR did not return text."
+
+        if tesseract_ran:
+            return "", "PYTESSERACT", "Image validated; no readable text detected via OCR."
 
         return "", "NONE", "Image validated. OCR engine ready when Vision API or Tesseract is active."
 

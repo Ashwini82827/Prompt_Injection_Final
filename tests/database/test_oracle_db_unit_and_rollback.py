@@ -97,6 +97,24 @@ def test_oracle_manager_crud_stats_and_rollback_safety(monkeypatch):
     assert mgr.toggle_detection_rule("R1", False) is True
     assert mgr.approve_flagged_request("req_1") is True
 
+    # Date-range filtering uses re.match safely and ignores invalid date strings
+    dated_logs = mgr.get_security_logs(
+        page=1,
+        per_page=10,
+        date_from="2026-01-01",
+        date_to="2026-12-31",
+    )
+    assert dated_logs["total_records"] == 2
+    assert any(
+        "TO_DATE(:date_from, 'YYYY-MM-DD')" in q[0]
+        and q[1].get("date_from") == "2026-01-01"
+        and q[1].get("date_to") == "2026-12-31"
+        for q in state["queries"]
+    )
+    state["queries"].clear()
+    mgr.get_security_logs(page=1, per_page=10, date_from="invalid; DROP TABLE")
+    assert not any("TO_DATE(:date_from" in q[0] for q in state["queries"])
+
     # Context manager rollback / cleanup on exception
     with pytest.raises(RuntimeError):
         with mgr.connection() as _:

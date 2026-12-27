@@ -461,3 +461,107 @@ pre.code-block {
 .wf-bar-fill {
     transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* Real-Time Dual-Panel Execution Tracker & Verification */
+.live-tracker-scroll {
+    max-height: none;
+    overflow-y: visible;
+    padding-right: 0.15rem;
+}
+
+.live-timeline {
+    position: relative;
+    padding-left: 1.85rem;
+}
+
+.live-timeline::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    bottom: 8px;
+    width: 2px;
+    background: linear-gradient(180deg, rgba(6, 182, 212, 0.55), rgba(99, 102, 241, 0.35));
+}
+
+.live-stage-item {
+    position: relative;
+    margin-bottom: 0.45rem;
+    padding: 0.48rem 0.72rem;
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid rgba(100, 116, 139, 0.38);
+    transition: border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+}
+
+.live-stage-item .text-muted {
+    color: #94a3b8 !important;
+}
+
+.live-stage-item::before {
+    content: "";
+    position: absolute;
+    left: -1.68rem;
+    top: 0.95rem;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #475569;
+    border: 2px solid #0b0f19;
+}
+
+.live-stage-item.status-PROCESSING {
+    border-color: rgba(6, 182, 212, 0.9);
+    background: rgba(8, 51, 68, 0.55);
+    box-shadow: 0 0 14px rgba(6, 182, 212, 0.35);
+}
+
+.live-stage-item.status-PROCESSING::before {
+    background: #06b6d4;
+    box-shadow: 0 0 0 4px rgba(6, 182, 212, 0.28);
+}
+
+.live-stage-item.status-COMPLETED {
+    border-color: rgba(16, 185, 129, 0.55);
+}
+
+.live-stage-item.status-COMPLETED::before {
+    background: #10b981;
+}
+
+.live-stage-item.status-SKIPPED {
+    border-color: rgba(148, 163, 184, 0.45);
+    opacity: 0.82;
+}
+
+.live-stage-item.status-SKIPPED::before {
+    background: #94a3b8;
+}
+
+.live-stage-item.status-BLOCKED,
+.live-stage-item.status-FAILED {
+    border-color: rgba(239, 68, 68, 0.75);
+    background: rgba(127, 29, 29, 0.35);
+}
+
+.live-stage-item.status-BLOCKED::before,
+.live-stage-item.status-FAILED::before {
+    background: #ef4444;
+}
+
+.live-stage-item.status-WAITING-HOLD {
+    border-color: rgba(245, 158, 11, 0.75);
+    background: rgba(120, 53, 15, 0.32);
+}
+
+.live-stage-item.status-WAITING-HOLD::before {
+    background: #f59e0b;
+}
+
+.verify-section-card {
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(99, 102, 241, 0.22);
+    border-radius: 10px;
+    padding: 0.75rem 0.9rem;
+    margin-bottom: 0.65rem;
+}

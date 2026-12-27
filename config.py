@@ -16,6 +16,7 @@ class Config:
     FLASK_ENV = os.getenv("FLASK_ENV", "development")
     DEBUG = os.getenv("FLASK_DEBUG", "1") == "1"
     PORT = int(os.getenv("GATEWAY_PORT", "5000"))
+    SESSION_LIFETIME_MINUTES = int(os.getenv("SESSION_LIFETIME_MINUTES", "120"))
 
     # Gateway API & Admin Security
     GATEWAY_API_KEY = os.getenv("GATEWAY_API_KEY", "")
@@ -70,10 +71,14 @@ class Config:
         "AUTO_APPROVE_FLAGGED", "false"
     ).lower() in ("true", "1", "yes")
 
-    # Privacy
+    # Privacy & AI Output Security
     PRIVACY_LOG_FULL_PROMPT = os.getenv(
         "PRIVACY_LOG_FULL_PROMPT", "true"
     ).lower() in ("true", "1", "yes")
+
+    OUTPUT_SECURITY_POLICY = os.getenv(
+        "OUTPUT_SECURITY_POLICY", "REDACT"
+    ).strip().upper()
 
     # Guarded AI Tool Permissions & Allowlists
     TOOLS_ENABLED = os.getenv(
@@ -201,6 +206,12 @@ class Config:
             ),
             "privacy_log_full_prompt": bool(
                 _val("PRIVACY_LOG_FULL_PROMPT", cls.PRIVACY_LOG_FULL_PROMPT)
+            ),
+            "output_security_policy": str(
+                _val("OUTPUT_SECURITY_POLICY", cls.OUTPUT_SECURITY_POLICY)
+            ).upper(),
+            "session_lifetime_minutes": int(
+                _val("SESSION_LIFETIME_MINUTES", cls.SESSION_LIFETIME_MINUTES)
             ),
             "rate_limit_per_minute": int(
                 _val("RATE_LIMIT_PER_MINUTE", cls.RATE_LIMIT_PER_MINUTE)

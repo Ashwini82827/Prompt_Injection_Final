@@ -104,6 +104,41 @@
         </div>
     </div>
 </div>
+<!-- Rule Edit Modal (Admin) -->
+<div class="modal fade" id="ruleEditModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title"><i class="bi bi-pencil-square text-warning me-2"></i>Edit Rule Configuration</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body small">
+                <div class="mb-2"><strong>Rule ID:</strong> <code id="editRuleId" class="text-info"></code></div>
+                <div class="mb-2">
+                    <label class="form-label text-muted" for="editRuleSeverity">Severity:</label>
+                    <select id="editRuleSeverity" class="form-select form-select-sm">
+                        <option value="CRITICAL">CRITICAL</option>
+                        <option value="HIGH">HIGH</option>
+                        <option value="MEDIUM">MEDIUM</option>
+                        <option value="LOW">LOW</option>
+                    </select>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label text-muted" for="editRuleWeight">Base Weight (1 - 100):</label>
+                    <input type="number" id="editRuleWeight" class="form-control form-control-sm" min="1" max="100" step="0.5">
+                </div>
+                <div class="mb-2">
+                    <label class="form-label text-muted" for="editRuleDesc">Description:</label>
+                    <textarea id="editRuleDesc" rows="2" class="form-control form-control-sm"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-warning btn-sm fw-bold" onclick="saveRuleUpdate()">Save Rule Changes</button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -149,9 +184,14 @@
                         </code>
                     </td>
                     <td>
-                        <button class="btn btn-outline-info btn-sm" onclick="showRuleModal('${r.id}', '${encodeURIComponent(r.name)}', '${encodeURIComponent(r.pattern || '')}', '${r.category}', '${r.severity}', '${r.weight}', '${encodeURIComponent(r.description || '')}')">
-                            <i class="bi bi-eye"></i>
-                        </button>
+                        <div class="d-flex gap-1">
+                            <button class="btn btn-outline-info btn-sm" title="Inspect Rule" onclick="showRuleModal('${r.id}', '${encodeURIComponent(r.name)}', '${encodeURIComponent(r.pattern || '')}', '${r.category}', '${r.severity}', '${r.weight}', '${encodeURIComponent(r.description || '')}')">
+                                <i class="bi bi-eye"></i>
+                            </button>
+                            <button class="btn btn-outline-warning btn-sm" title="Edit Rule" onclick="openEditRuleModal('${r.id}', '${r.severity}', '${r.weight}', '${encodeURIComponent(r.description || '')}')">
+                                <i class="bi bi-pencil"></i>
+                            </button>
+                        </div>
                     </td>
                 `;
                 tbody.appendChild(tr);
@@ -207,6 +247,39 @@
         document.getElementById('ruleModalDesc').textContent = decodeURIComponent(desc || '');
         document.getElementById('ruleModalPattern').textContent = decodeURIComponent(pattern || '');
         new bootstrap.Modal(document.getElementById('ruleDetailModal')).show();
+    }
+
+    function openEditRuleModal(id, severity, weight, desc) {
+        document.getElementById('editRuleId').textContent = id;
+        document.getElementById('editRuleSeverity').value = severity || 'MEDIUM';
+        document.getElementById('editRuleWeight').value = weight || 25;
+        document.getElementById('editRuleDesc').value = decodeURIComponent(desc || '');
+        new bootstrap.Modal(document.getElementById('ruleEditModal')).show();
+    }
+
+    async function saveRuleUpdate() {
+        const ruleId = document.getElementById('editRuleId').textContent.trim();
+        const severity = document.getElementById('editRuleSeverity').value;
+        const weight = parseFloat(document.getElementById('editRuleWeight').value);
+        const description = document.getElementById('editRuleDesc').value.trim();
+        try {
+            const res = await gatewayFetch('/api/rules/update', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ rule_id: ruleId, severity, weight, description })
+            });
+            const data = await res.json();
+            if (res.ok && data.status === 'SUCCESS') {
+                const inst = bootstrap.Modal.getInstance(document.getElementById('ruleEditModal'));
+                if (inst) inst.hide();
+                showToast(`Updated rule ${ruleId} cleanly.`, 'success');
+                loadRules();
+            } else {
+                showToast(data.message || data.error || 'Admin login required to update rules.', 'error');
+            }
+        } catch (e) {
+            showToast(`Update error: ${e.message}`, 'error');
+        }
     }
 
     function escapeHtml(text) {

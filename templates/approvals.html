@@ -30,9 +30,12 @@
 {% endif %}
 
 <div class="cyber-card mb-4">
-    <div class="cyber-card-header d-flex justify-content-between align-items-center">
+    <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
         <span><i class="bi bi-hourglass-split text-warning me-2"></i>Quarantined Requests</span>
-        <span class="badge bg-secondary" id="approvalsCountBadge">0 Items</span>
+        <div class="d-flex align-items-center gap-2">
+            <input type="text" id="reviewReasonInput" class="form-control form-control-sm" style="width: 240px;" placeholder="Optional approval/rejection reason...">
+            <span class="badge bg-secondary" id="approvalsCountBadge">0 Items</span>
+        </div>
     </div>
     <div class="table-responsive">
         <table class="table table-cyber align-middle">
@@ -156,11 +159,13 @@
     }
 
     async function approveRequest(requestId) {
+        const reasonInput = document.getElementById('reviewReasonInput');
+        const notes = reasonInput ? reasonInput.value.trim() : '';
         try {
             const res = await gatewayFetch('/api/approve', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ request_id: requestId })
+                body: JSON.stringify({ request_id: requestId, notes })
             });
             const data = await res.json();
             const box = document.getElementById('approvalOutcomeBox');
@@ -180,11 +185,13 @@
     }
 
     async function rejectRequest(requestId) {
+        const reasonInput = document.getElementById('reviewReasonInput');
+        const reason = (reasonInput && reasonInput.value.trim()) ? reasonInput.value.trim() : 'Rejected via admin queue review';
         try {
             const res = await gatewayFetch('/api/reject', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ request_id: requestId, reason: 'Rejected via admin queue review' })
+                body: JSON.stringify({ request_id: requestId, reason })
             });
             const data = await res.json();
             if (res.ok && data.status === 'REJECTED') {

@@ -120,6 +120,12 @@
 <script>
     const IS_ADMIN_SESSION = {{ 'true' if is_admin else 'false' }};
 
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+    }
+
     function updateToolFormFields() {
         const selected = document.getElementById('toolSelect').value;
         document.getElementById('fieldWebSearch').classList.toggle('d-none', selected !== 'web_search');
@@ -136,10 +142,10 @@
         (data.tools || []).forEach(t => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td class="font-monospace small text-info">${t.name}</td>
+                <td class="font-monospace small text-info">${escapeHtml(t.name)}</td>
                 <td><span class="badge ${t.enabled ? 'bg-success' : 'bg-danger'}">${t.enabled ? 'Enabled' : 'Disabled'}</span></td>
                 <td><span class="badge ${t.requires_approval ? 'bg-warning text-dark' : 'bg-secondary'}">${t.requires_approval ? 'Required' : 'Standard'}</span></td>
-                <td class="small text-secondary">${t.description}</td>
+                <td class="small text-secondary">${escapeHtml(t.description)}</td>
             `;
             tbody.appendChild(tr);
         });
@@ -166,13 +172,13 @@
         logs.forEach(l => {
             const tr = document.createElement('tr');
             tr.innerHTML = `
-                <td class="font-monospace small text-info">${l.execution_id}</td>
-                <td class="small text-secondary">${l.timestamp}</td>
-                <td class="small">${l.tool_name}</td>
-                <td><span class="badge bg-dark border border-secondary">${l.status}</span></td>
-                <td><span class="badge ${l.policy_decision === 'ALLOW' ? 'bg-success' : 'bg-danger'}">${l.policy_decision}</span></td>
-                <td class="small text-muted">${l.execution_time_ms} ms</td>
-                <td class="small text-truncate" style="max-width: 240px;">${l.output_summary || ''}</td>
+                <td class="font-monospace small text-info">${escapeHtml(l.execution_id)}</td>
+                <td class="small text-secondary">${escapeHtml(l.timestamp)}</td>
+                <td class="small">${escapeHtml(l.tool_name)}</td>
+                <td><span class="badge bg-dark border border-secondary">${escapeHtml(l.status)}</span></td>
+                <td><span class="badge ${l.policy_decision === 'ALLOW' ? 'bg-success' : 'bg-danger'}">${escapeHtml(l.policy_decision)}</span></td>
+                <td class="small text-muted">${escapeHtml(l.execution_time_ms)} ms</td>
+                <td class="small text-truncate" style="max-width: 240px;">${escapeHtml(l.output_summary || '')}</td>
             `;
             tbody.appendChild(tr);
         });
