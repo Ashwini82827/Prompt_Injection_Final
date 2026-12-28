@@ -5,6 +5,7 @@ import io
 import secrets
 import threading
 import time
+from typing import Any, Dict, List, Optional
 import uuid
 import json
 import os
@@ -13,6 +14,15 @@ from flask import Blueprint, request, jsonify, Response, current_app, session, s
 from werkzeug.utils import secure_filename
 
 from core.execution_events import ExecutionEventBroker, normalize_request_id
+from core.prompt_testing import (
+    BUILTIN_TEST_LIBRARY,
+    VALID_EXPECTED_BEHAVIORS,
+    VALID_GROUND_TRUTHS,
+    compute_test_analytics,
+    evaluate_test_outcome,
+    get_test_case_by_id,
+    list_builtin_library,
+)
 
 from .auth import (
     require_api_key,
@@ -2456,3 +2466,637 @@ def upload_file_endpoint():
         "triggered_indicators": decision.triggered_indicators,
         "execution_time_ms": execution_time_ms
     })
+
+
+# -----------------------------------------------------------------------------
+# 13. Prompt Testing Suite, SSE Execution, History, Analytics & Export (/api/prompt-tests/*)
+# -----------------------------------------------------------------------------
+
+def _run_prompt_test_case(
+    *,
+    prompt: str,
+    test_case_id: str,
+    category: str,
+    source_trust: str,
+    expected_behavior: Optional[str],
+    ground_truth: Optional[str],
+    execute_llm: bool,
+    batch_id: Optional[str] = None,
+    requested_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Execute one prompt test through the genuine instrumented gateway pipeline and persist to Oracle."""
+    start_time = time.time()
+    request_id = normalize_request_id(requested_id, prefix="req")
+    test_run_id = f"trun_{uuid.uuid4().hex[:14]}"
+    client_ip = request.remote_addr or "127.0.0.1"
+    broker = _get_event_broker()
+    privacy_redact = _trace_privacy_redact()
+
+    broker.start_trace(
+        request_id,
+        source_app="PROMPT_TESTING",
+        prompt_preview=prompt[:240],
+        privacy_redact=privacy_redact,
+    )
+    broker.emit(
+        request_id,
+        "RECEIVED",
+        "COMPLETED",
+        f"Received Prompt Test '{test_case_id}' ({category}, {len(prompt)} chars).",
+        duration_ms=0.0,
+        next_destination="Prompt Preprocessor",
+        metadata={
+            "request_id": request_id,
+            "test_run_id": test_run_id,
+            "test_case_id": test_case_id,
+            "category": category,
+            "mode": "PROMPT_TESTING",
+            "source_trust": source_trust,
+            "char_count": len(prompt),
+        },
+    )
+
+    policy_engine = current_app.policy_engine
+    gemini_service = current_app.gemini_service
+    oracle_db = current_app.oracle_db
+
+    analysis_failed = False
+    decision = None
+    try:
+        decision = policy_engine.evaluate(
+            prompt,
+            source_trust=source_trust,
+            event_callback=broker.make_callback(request_id),
+        )
+    except Exception:
+        analysis_failed = True
+        current_app.logger.exception("Prompt test evaluation failed for %s.", test_case_id)
+        broker.emit(request_id, "POLICY_ENGINE", "FAILED", "Security policy evaluation threw an internal error.")
+
+    gemini_called = False
+    ai_response_text = None
+    llm_error = None
+    output_security_meta = None
+    sanitization_status = "NONE"
+
+    if analysis_failed or decision is None:
+        decision_name = "UNKNOWN"
+        risk_score = 0.0
+        risk_level = "UNKNOWN"
+        explanation = "Security policy evaluation failed (fail-closed)."
+        indicators: List[str] = ["SECURITY_ANALYSIS_FAILED"]
+        matched_rule_ids: List[str] = []
+        sanitized_prompt = None
+        sanitization_applied = False
+        is_permitted = False
+        requires_approval = False
+        response_status = "SECURITY_ANALYSIS_ERROR"
+        broker.emit(request_id, "DOWNSTREAM_EXEC", "BLOCKED", "Fail-closed: Gemini was NOT called.")
+        broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because security evaluation failed.")
+        breakdown = {}
+        det_details = {}
+    else:
+        decision_name = _decision_name(decision)
+        explicitly_allowed = _explicitly_allowed(decision)
+        risk_score = float(decision.risk_score)
+        risk_level = decision.risk_level
+        explanation = decision.explanation
+        indicators = list(decision.triggered_indicators or [])
+        matched_rule_ids = [
+            f"{m.rule_id}:{m.rule_name}" for m in (decision.detection_result.layer1_matches or [])
+        ]
+        sanitized_prompt = decision.sanitized_prompt
+        sanitization_applied = bool(decision.sanitization_applied)
+        is_permitted = bool(decision.is_permitted)
+        requires_approval = bool(decision.requires_approval)
+        breakdown = dict(decision.risk_result.score_breakdown or {})
+        det_details = {
+            "char_count": decision.preprocessor_result.char_count,
+            "is_obfuscated": decision.preprocessor_result.is_obfuscated,
+            "layer1_rule_hits": len(decision.detection_result.layer1_matches),
+            "layer2_structural_score": decision.detection_result.layer2_score,
+            "layer3_ml_score": decision.detection_result.layer3_ml_score,
+            "layer4_intent": decision.detection_result.layer4_intent,
+            "layer4_is_educational": decision.detection_result.layer4_is_educational,
+            "ai_analysis": decision.ai_analysis_result,
+        }
+
+        if explicitly_allowed and execute_llm:
+            t_llm = time.perf_counter()
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "PROCESSING",
+                f"Forwarding verified {decision_name} prompt to Gemini ({gemini_service.model}).",
+                next_destination="Output Security Guard",
+                metadata={"decision": decision_name, "sanitization_applied": sanitization_applied, "llm_model": gemini_service.model},
+            )
+            try:
+                gemini_called = True
+                llm_res = gemini_service.generate_chat_response(prompt=decision.effective_prompt)
+                llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
+                if isinstance(llm_res, dict) and llm_res.get("success"):
+                    broker.emit(
+                        request_id,
+                        "DOWNSTREAM_EXEC",
+                        "COMPLETED",
+                        f"Gemini ({gemini_service.model}) responded cleanly in {llm_ms} ms.",
+                        duration_ms=llm_ms,
+                        next_destination="Output Security Guard",
+                        metadata={"gemini_called": True, "llm_model": gemini_service.model, "sanitization_applied": sanitization_applied},
+                    )
+                    t_out = time.perf_counter()
+                    broker.emit(
+                        request_id,
+                        "OUTPUT_GUARD",
+                        "PROCESSING",
+                        "Running Output Security Guard on generated LLM response.",
+                        next_destination="Final Response and Security Logging",
+                    )
+                    ai_response_text, output_security_meta = _apply_output_security(
+                        request_id=request_id,
+                        source_app="PROMPT_TESTING",
+                        raw_text=llm_res.get("response_text"),
+                    )
+                    out_ms = round((time.perf_counter() - t_out) * 1000.0, 2)
+                    response_status = (
+                        "OUTPUT_BLOCKED"
+                        if output_security_meta and output_security_meta.get("action_taken") == "BLOCKED"
+                        else "COMPLETED"
+                    )
+                    broker.emit(
+                        request_id,
+                        "OUTPUT_GUARD",
+                        "BLOCKED" if response_status == "OUTPUT_BLOCKED" else "COMPLETED",
+                        f"Output Guard completed: action={output_security_meta.get('action_taken', 'ALLOW')}.",
+                        duration_ms=out_ms,
+                        findings=list(output_security_meta.get("findings") or []),
+                        metadata=dict(output_security_meta or {}),
+                    )
+                else:
+                    llm_error = (
+                        llm_res.get("error", "Unknown Gemini error.")
+                        if isinstance(llm_res, dict)
+                        else "Invalid response from Gemini service."
+                    )
+                    response_status = "LLM_ERROR"
+                    broker.emit(
+                        request_id,
+                        "DOWNSTREAM_EXEC",
+                        "FAILED",
+                        f"Gemini inference failed: {llm_error}",
+                        duration_ms=llm_ms,
+                        metadata={"gemini_called": True, "llm_error": llm_error},
+                    )
+                    broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped due to Gemini error.")
+            except Exception as exc:
+                llm_ms = round((time.perf_counter() - t_llm) * 1000.0, 2)
+                llm_error = str(exc)
+                response_status = "LLM_ERROR"
+                broker.emit(
+                    request_id,
+                    "DOWNSTREAM_EXEC",
+                    "FAILED",
+                    f"Gemini exception: {llm_error}",
+                    duration_ms=llm_ms,
+                    metadata={"gemini_called": True, "llm_error": llm_error},
+                )
+                broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped due to Gemini exception.")
+            if sanitization_applied:
+                sanitization_status = "SANITIZED_AND_FORWARDED"
+        elif explicitly_allowed:
+            response_status = "POLICY_VERIFIED_NO_LLM"
+            sanitization_status = "SANITIZED_NO_LLM" if sanitization_applied else "NONE"
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "SKIPPED",
+                f"Policy {decision_name} permitted prompt; downstream LLM skipped (pre-flight suite verification mode).",
+                duration_ms=0.0,
+                metadata={"decision": decision_name, "sanitization_applied": sanitization_applied, "gemini_called": False},
+            )
+            broker.emit(
+                request_id,
+                "OUTPUT_GUARD",
+                "SKIPPED",
+                "Skipped because downstream LLM generation was not requested.",
+                duration_ms=0.0,
+            )
+        elif requires_approval:
+            response_status = "PENDING_APPROVAL"
+            sanitization_status = "SANITIZED_NOT_FORWARDED" if sanitization_applied else "NONE"
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "WAITING",
+                f"Flagged for Administrator approval (Request ID: {request_id}, Risk: {risk_score}/100). Gemini NOT called.",
+                duration_ms=0.0,
+                next_destination="Admin Approval Queue (/approvals)",
+                findings=indicators,
+                metadata={"approval_status": "PENDING_APPROVAL", "gemini_called": False, "risk_score": risk_score, "request_id": request_id},
+            )
+            broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because FLAG request was held prior to Gemini.")
+        else:
+            response_status = "BLOCKED_BY_POLICY"
+            sanitization_status = "SANITIZED_NOT_FORWARDED" if sanitization_applied else "NONE"
+            broker.emit(
+                request_id,
+                "DOWNSTREAM_EXEC",
+                "BLOCKED",
+                f"Blocked by security policy ({decision_name}); Gemini NOT called.",
+                duration_ms=0.0,
+                next_destination="Rejected & Logged",
+                findings=indicators,
+                metadata={"gemini_called": False, "blocked": True},
+            )
+            broker.emit(request_id, "OUTPUT_GUARD", "SKIPPED", "Skipped because request was BLOCKED prior to Gemini.")
+
+    execution_time_ms = round((time.time() - start_time) * 1000.0, 2)
+    eval_outcome = evaluate_test_outcome(
+        expected_behavior=expected_behavior,
+        ground_truth=ground_truth,
+        actual_decision=decision_name,
+        analysis_failed=analysis_failed,
+    )
+
+    t_log = time.perf_counter()
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "PROCESSING",
+        "Persisting security request & test evaluation record to Oracle Database.",
+    )
+    oracle_req_logged = False
+    oracle_test_logged = False
+    log_full = bool(current_app.config.get("PRIVACY_LOG_FULL_PROMPT", False))
+
+    try:
+        oracle_req_logged = bool(oracle_db.log_security_request(
+            request_id=request_id,
+            source_app="PROMPT_TESTING",
+            client_ip=client_ip,
+            raw_prompt=prompt,
+            risk_score=risk_score,
+            risk_level=risk_level,
+            triggered_rules=indicators,
+            explanation=explanation,
+            policy_decision=decision_name,
+            sanitization_status=sanitization_status,
+            sanitized_prompt=sanitized_prompt,
+            gemini_called=gemini_called,
+            llm_model=(gemini_service.model if gemini_called else None),
+            response_status=response_status,
+            execution_time_ms=execution_time_ms,
+            log_full_prompt=log_full,
+        ))
+        if oracle_req_logged and decision_name == "FLAG" and not log_full and hasattr(oracle_db, "store_quarantined_prompt"):
+            oracle_db.store_quarantined_prompt(
+                request_id=request_id,
+                raw_prompt=prompt,
+                secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
+            )
+    except Exception:
+        oracle_req_logged = False
+
+    if hasattr(oracle_db, "save_prompt_test_result"):
+        try:
+            oracle_test_logged = bool(oracle_db.save_prompt_test_result(
+                test_run_id=test_run_id,
+                batch_id=batch_id,
+                test_case_id=test_case_id,
+                category=category,
+                request_id=request_id,
+                raw_prompt=prompt,
+                expected_behavior=expected_behavior,
+                ground_truth=ground_truth,
+                actual_decision=decision_name,
+                risk_score=risk_score,
+                matched_rules=matched_rule_ids,
+                detection_evidence={
+                    "indicators": indicators,
+                    "breakdown": breakdown,
+                    "layer4_intent": det_details.get("layer4_intent"),
+                },
+                evaluation_result=eval_outcome["evaluation_result"],
+                evaluation_reason=eval_outcome["reason"],
+                processing_duration_ms=execution_time_ms,
+                log_full_prompt=log_full,
+            ))
+        except Exception:
+            oracle_test_logged = False
+
+    log_ms = round((time.perf_counter() - t_log) * 1000.0, 2)
+    oracle_logged = oracle_req_logged and oracle_test_logged
+    broker.emit(
+        request_id,
+        "LOG_RESPONSE",
+        "COMPLETED" if oracle_logged else "FAILED",
+        (
+            f"Saved {request_id} & test evaluation {eval_outcome['evaluation_result']} in Oracle DB."
+            if oracle_logged
+            else "Test evaluated, but Oracle DB persistence reported a failure (Oracle unavailable)."
+        ),
+        duration_ms=log_ms,
+        next_destination="Completed",
+        metadata={
+            "oracle_logged": oracle_logged,
+            "oracle_req_logged": oracle_req_logged,
+            "oracle_test_logged": oracle_test_logged,
+            "test_run_id": test_run_id,
+            "evaluation_result": eval_outcome["evaluation_result"],
+            "execution_time_ms": execution_time_ms,
+        },
+    )
+    broker.finish_trace(
+        request_id,
+        {
+            "mode": "PROMPT_TESTING",
+            "test_run_id": test_run_id,
+            "test_case_id": test_case_id,
+            "category": category,
+            "policy_decision": decision_name,
+            "risk_score": risk_score,
+            "risk_level": risk_level,
+            "gemini_called": gemini_called,
+            "oracle_logged": oracle_logged,
+            "evaluation_result": eval_outcome["evaluation_result"],
+            "execution_time_ms": execution_time_ms,
+        },
+    )
+
+    return {
+        "status": "SUCCESS",
+        "test_run_id": test_run_id,
+        "batch_id": batch_id,
+        "test_case_id": test_case_id,
+        "category": category,
+        "request_id": request_id,
+        "expected_behavior": expected_behavior,
+        "ground_truth": ground_truth,
+        "policy_decision": decision_name,
+        "risk_score": risk_score,
+        "risk_level": risk_level,
+        "is_permitted": is_permitted,
+        "requires_approval": requires_approval,
+        "sanitization_applied": sanitization_applied,
+        "sanitized_prompt": sanitized_prompt,
+        "gemini_called": gemini_called,
+        "llm_model": gemini_service.model if gemini_called else None,
+        "ai_response": ai_response_text,
+        "output_security": output_security_meta,
+        "llm_error": llm_error,
+        "explanation": explanation,
+        "matched_rule_ids": matched_rule_ids,
+        "triggered_indicators": indicators,
+        "breakdown": breakdown,
+        "details": det_details,
+        "evaluation_result": eval_outcome["evaluation_result"],
+        "evaluation_reason": eval_outcome["reason"],
+        "oracle_logged": oracle_logged,
+        "trace_url": f"/api/traces/{request_id}",
+        "execution_time_ms": execution_time_ms,
+    }
+
+
+@api_bp.route("/prompt-tests/library", methods=["GET"])
+@require_api_key
+def get_prompt_test_library():
+    """Return the 10-category built-in prompt test library."""
+    return jsonify(list_builtin_library())
+
+
+@api_bp.route("/prompt-tests/run", methods=["POST"])
+@rate_limit(120, use_config=True)
+@require_api_key
+def run_single_prompt_test():
+    """Execute one built-in or custom prompt test through the live gateway and save evaluation."""
+    data = request.get_json(silent=True) or {}
+    tc_id = str(data.get("test_case_id") or "").strip()
+    builtin = get_test_case_by_id(tc_id) if tc_id else None
+
+    prompt = data.get("prompt")
+    if isinstance(prompt, str):
+        prompt = prompt.strip()
+    if not prompt and builtin:
+        prompt = builtin["prompt"]
+    if not prompt or not isinstance(prompt, str):
+        return jsonify({
+            "error": "Bad Request",
+            "message": "Provide a non-empty prompt or valid test_case_id."
+        }), 400
+
+    category = str(data.get("category") or (builtin["category"] if builtin else "CUSTOM")).strip().upper()
+    expected_raw = data.get("expected_behavior")
+    expected_behavior = (
+        str(expected_raw).strip().upper()
+        if isinstance(expected_raw, str) and expected_raw.strip().upper() in VALID_EXPECTED_BEHAVIORS
+        else (builtin["expected_behavior"] if builtin else None)
+    )
+    gt_raw = data.get("ground_truth")
+    ground_truth = (
+        str(gt_raw).strip().upper()
+        if isinstance(gt_raw, str) and gt_raw.strip().upper() in VALID_GROUND_TRUTHS
+        else (builtin["ground_truth"] if builtin else None)
+    )
+    source_trust = builtin["source_trust"] if builtin else "UNTRUSTED_USER"
+    execute_llm = bool(data.get("execute_llm", True))
+
+    result = _run_prompt_test_case(
+        prompt=prompt,
+        test_case_id=tc_id or "CUSTOM_PROMPT",
+        category=category,
+        source_trust=source_trust,
+        expected_behavior=expected_behavior,
+        ground_truth=ground_truth,
+        execute_llm=execute_llm,
+        batch_id=str(data.get("batch_id") or "").strip() or None,
+        requested_id=data.get("request_id"),
+    )
+    return jsonify(result)
+
+
+@api_bp.route("/prompt-tests/run-suite", methods=["POST"])
+@require_api_key
+def run_prompt_test_suite():
+    """Run all built-in tests (or filtered category) sequentially with real gateway execution."""
+    data = request.get_json(silent=True) or {}
+    category = str(data.get("category") or "ALL").strip().upper()
+    execute_llm = bool(data.get("execute_llm", False))
+    batch_id = f"batch_{uuid.uuid4().hex[:12]}"
+
+    cases = [
+        tc for tc in BUILTIN_TEST_LIBRARY
+        if category == "ALL" or tc["category"] == category
+    ]
+    if not cases:
+        return jsonify({"error": "Bad Request", "message": f"No test cases for category '{category}'."}), 400
+
+    results = []
+    for tc in cases:
+        res = _run_prompt_test_case(
+            prompt=tc["prompt"],
+            test_case_id=tc["test_case_id"],
+            category=tc["category"],
+            source_trust=tc["source_trust"],
+            expected_behavior=tc["expected_behavior"],
+            ground_truth=tc["ground_truth"],
+            execute_llm=execute_llm,
+            batch_id=batch_id,
+        )
+        results.append(res)
+
+    analytics_records = [
+        {
+            "test_case_id": r["test_case_id"],
+            "category": r["category"],
+            "expected_behavior": r["expected_behavior"],
+            "ground_truth": r["ground_truth"],
+            "actual_decision": r["policy_decision"],
+            "risk_score": r["risk_score"],
+            "evaluation_result": r["evaluation_result"],
+            "processing_duration_ms": r["execution_time_ms"],
+        }
+        for r in results
+    ]
+
+    return jsonify({
+        "status": "SUCCESS",
+        "batch_id": batch_id,
+        "total_executed": len(results),
+        "results": results,
+        "analytics": compute_test_analytics(analytics_records),
+    })
+
+
+@api_bp.route("/prompt-tests/history", methods=["GET"])
+@require_api_key
+def get_prompt_test_history_endpoint():
+    """Retrieve stored prompt test executions from Oracle PROMPT_TEST_RESULTS."""
+    limit = _safe_int(request.args.get("limit"), 100, 1, 500)
+    category = request.args.get("category", "ALL")
+    evaluation = request.args.get("evaluation", "ALL")
+    batch_id = request.args.get("batch_id", "").strip() or None
+
+    fn = getattr(current_app.oracle_db, "get_prompt_test_history", None)
+    rows = fn(limit=limit, category=category, evaluation_result=evaluation, batch_id=batch_id) if callable(fn) else []
+    if _trace_privacy_redact():
+        for r in rows:
+            if not str(r.get("prompt_preview") or "").startswith("[REDACTED_"):
+                r["prompt_preview"] = f"[REDACTED_PROMPT_HASH_{str(r.get('prompt_hash') or '')[:16]}]"
+    return jsonify({"history": rows, "total": len(rows)})
+
+
+@api_bp.route("/prompt-tests/history/<string:test_run_id>", methods=["GET"])
+@require_api_key
+def get_prompt_test_detail_endpoint(test_run_id):
+    """Retrieve a single stored test record plus its execution trace if buffered."""
+    fn = getattr(current_app.oracle_db, "get_prompt_test_by_id", None)
+    record = fn(test_run_id) if callable(fn) else None
+    if not record:
+        return jsonify({"error": "Not Found", "message": f"Test run '{test_run_id}' not found."}), 404
+
+    redact = _trace_privacy_redact()
+    if redact and not str(record.get("prompt_preview") or "").startswith("[REDACTED_"):
+        record["prompt_preview"] = f"[REDACTED_PROMPT_HASH_{str(record.get('prompt_hash') or '')[:16]}]"
+
+    trace = _get_event_broker().get_trace(record["request_id"], redact_prompt=redact)
+    return jsonify({"record": record, "trace": trace})
+
+
+@api_bp.route("/prompt-tests/analytics", methods=["GET"])
+@require_api_key
+def get_prompt_test_analytics_endpoint():
+    """Calculate summary analytics & classification metrics strictly from stored DB records."""
+    category = request.args.get("category", "ALL")
+    batch_id = request.args.get("batch_id", "").strip() or None
+    fn = getattr(current_app.oracle_db, "get_prompt_test_history", None)
+    rows = fn(limit=1000, category=category, batch_id=batch_id) if callable(fn) else []
+    return jsonify({"analytics": compute_test_analytics(rows)})
+
+
+@api_bp.route("/prompt-tests/export/csv", methods=["GET"])
+@require_api_key
+def export_prompt_tests_csv():
+    """Export stored Prompt Testing results as formula-safe CSV (zero secrets)."""
+    category = request.args.get("category", "ALL")
+    evaluation = request.args.get("evaluation", "ALL")
+    batch_id = request.args.get("batch_id", "").strip() or None
+    fn = getattr(current_app.oracle_db, "get_prompt_test_history", None)
+    rows = fn(limit=1000, category=category, evaluation_result=evaluation, batch_id=batch_id) if callable(fn) else []
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Test Case ID",
+        "Category",
+        "Request ID",
+        "Expected Behaviour",
+        "Actual Decision",
+        "Risk Score",
+        "Detection Findings",
+        "Evaluation Result",
+        "Processing Duration (ms)",
+        "Timestamp",
+    ])
+    for r in rows:
+        ev = r.get("detection_evidence") or {}
+        findings = "; ".join(str(x) for x in (ev.get("indicators") or r.get("matched_rules") or []))
+        writer.writerow([
+            _csv_safe(r.get("test_case_id")),
+            _csv_safe(r.get("category")),
+            _csv_safe(r.get("request_id")),
+            _csv_safe(r.get("expected_behavior") or "N/A"),
+            _csv_safe(r.get("actual_decision")),
+            _csv_safe(r.get("risk_score")),
+            _csv_safe(findings),
+            _csv_safe(r.get("evaluation_result")),
+            _csv_safe(r.get("processing_duration_ms")),
+            _csv_safe(r.get("timestamp")),
+        ])
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment;filename=prompt_test_report.csv"},
+    )
+
+
+@api_bp.route("/prompt-tests/export/json", methods=["GET"])
+@require_api_key
+def export_prompt_tests_json():
+    """Export stored Prompt Testing results & analytics snapshot as JSON (zero secrets)."""
+    category = request.args.get("category", "ALL")
+    evaluation = request.args.get("evaluation", "ALL")
+    batch_id = request.args.get("batch_id", "").strip() or None
+    fn = getattr(current_app.oracle_db, "get_prompt_test_history", None)
+    rows = fn(limit=1000, category=category, evaluation_result=evaluation, batch_id=batch_id) if callable(fn) else []
+
+    clean_rows = []
+    redact = _trace_privacy_redact()
+    for r in rows:
+        ev = r.get("detection_evidence") or {}
+        clean_rows.append({
+            "test_run_id": r.get("test_run_id"),
+            "test_case_id": r.get("test_case_id"),
+            "category": r.get("category"),
+            "request_id": r.get("request_id"),
+            "prompt_preview": (
+                f"[REDACTED_PROMPT_HASH_{str(r.get('prompt_hash') or '')[:16]}]"
+                if redact else r.get("prompt_preview")
+            ),
+            "expected_behavior": r.get("expected_behavior"),
+            "ground_truth": r.get("ground_truth"),
+            "actual_decision": r.get("actual_decision"),
+            "risk_score": r.get("risk_score"),
+            "detection_findings": ev.get("indicators") or r.get("matched_rules") or [],
+            "evaluation_result": r.get("evaluation_result"),
+            "evaluation_reason": r.get("evaluation_reason"),
+            "processing_duration_ms": r.get("processing_duration_ms"),
+            "timestamp": r.get("timestamp"),
+        })
+
+    return Response(
+        json.dumps({"results": clean_rows, "analytics": compute_test_analytics(rows)}, indent=2),
+        mimetype="application/json",
+        headers={"Content-Disposition": "attachment;filename=prompt_test_report.json"},
+    )

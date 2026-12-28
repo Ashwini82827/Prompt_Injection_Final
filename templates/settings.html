@@ -9,7 +9,10 @@
             <h2 class="fw-bold mb-1"><i class="bi bi-gear-fill text-info me-2"></i>Gateway Settings, Notifications &amp; Diagnostics</h2>
             <p class="text-secondary small mb-0">Inspect Oracle/Gemini connectivity, configure security thresholds, tool permissions, and SMTP alerting (persisted in Oracle DB; secrets are never exposed)</p>
         </div>
-        <div>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('web.rules_view') }}" class="btn btn-outline-warning btn-sm">
+                <i class="bi bi-sliders me-1"></i> Manage Detection Rules
+            </a>
             <button class="btn btn-cyber-primary btn-sm" onclick="saveGatewaySettings()">
                 <span id="saveSettingsSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
                 <i class="bi bi-save me-1"></i> Save Configuration

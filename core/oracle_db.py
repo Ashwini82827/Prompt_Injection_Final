@@ -380,6 +380,28 @@ class OracleDatabaseManager:
                     FINDINGS CLOB,
                     EXPLANATION CLOB
                 )
+            """,
+
+            "PROMPT_TEST_RESULTS": """
+                CREATE TABLE PROMPT_TEST_RESULTS (
+                    TEST_RUN_ID VARCHAR2(64) PRIMARY KEY,
+                    CREATED_AT TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+                    BATCH_ID VARCHAR2(64),
+                    TEST_CASE_ID VARCHAR2(64) NOT NULL,
+                    CATEGORY VARCHAR2(64) NOT NULL,
+                    REQUEST_ID VARCHAR2(64) NOT NULL,
+                    PROMPT_HASH VARCHAR2(64) NOT NULL,
+                    PROMPT_RECORD CLOB,
+                    EXPECTED_BEHAVIOR VARCHAR2(30),
+                    GROUND_TRUTH VARCHAR2(20),
+                    ACTUAL_DECISION VARCHAR2(20) NOT NULL,
+                    RISK_SCORE NUMBER(5,2) DEFAULT 0 NOT NULL,
+                    MATCHED_RULES CLOB,
+                    DETECTION_EVIDENCE CLOB,
+                    EVALUATION_RESULT VARCHAR2(30) NOT NULL,
+                    EVALUATION_REASON VARCHAR2(500),
+                    PROCESSING_DURATION_MS NUMBER(10,2) DEFAULT 0 NOT NULL
+                )
             """
         }
 
@@ -445,6 +467,26 @@ class OracleDatabaseManager:
                                 CONVERSATION_ID,
                                 MESSAGE_TIMESTAMP
                             )
+                        """,
+
+                        "IDX_PTR_TIME": """
+                            CREATE INDEX IDX_PTR_TIME
+                            ON PROMPT_TEST_RESULTS(CREATED_AT DESC)
+                        """,
+
+                        "IDX_PTR_CAT": """
+                            CREATE INDEX IDX_PTR_CAT
+                            ON PROMPT_TEST_RESULTS(CATEGORY)
+                        """,
+
+                        "IDX_PTR_EVAL": """
+                            CREATE INDEX IDX_PTR_EVAL
+                            ON PROMPT_TEST_RESULTS(EVALUATION_RESULT)
+                        """,
+
+                        "IDX_PTR_REQ": """
+                            CREATE INDEX IDX_PTR_REQ
+                            ON PROMPT_TEST_RESULTS(REQUEST_ID)
                         """
                     }
 
@@ -2687,3 +2729,244 @@ class OracleDatabaseManager:
             )
 
             return False
+
+    # ========================================================
+    # PROMPT TESTING EXECUTION HISTORY
+    # ========================================================
+
+    def save_prompt_test_result(
+        self,
+        test_run_id: str,
+        batch_id: Optional[str],
+        test_case_id: str,
+        category: str,
+        request_id: str,
+        raw_prompt: str,
+        expected_behavior: Optional[str],
+        ground_truth: Optional[str],
+        actual_decision: str,
+        risk_score: float,
+        matched_rules: List[Any],
+        detection_evidence: Dict[str, Any],
+        evaluation_result: str,
+        evaluation_reason: str,
+        processing_duration_ms: float,
+        log_full_prompt: bool = True,
+    ) -> bool:
+        """Persist Prompt Testing execution result linked to REQUEST_ID (respects privacy settings)."""
+        prompt_hash = hashlib.sha256((raw_prompt or "").encode("utf-8")).hexdigest()
+        stored_prompt = (
+            raw_prompt if log_full_prompt else f"[REDACTED_PROMPT_HASH_{prompt_hash[:16]}]"
+        )
+        rules_json = json.dumps(list(matched_rules or []), ensure_ascii=False, default=str)
+        ev_json = json.dumps(detection_evidence or {}, ensure_ascii=False, default=str)
+
+        sql = """
+            INSERT INTO PROMPT_TEST_RESULTS (
+                TEST_RUN_ID,
+                CREATED_AT,
+                BATCH_ID,
+                TEST_CASE_ID,
+                CATEGORY,
+                REQUEST_ID,
+                PROMPT_HASH,
+                PROMPT_RECORD,
+                EXPECTED_BEHAVIOR,
+                GROUND_TRUTH,
+                ACTUAL_DECISION,
+                RISK_SCORE,
+                MATCHED_RULES,
+                DETECTION_EVIDENCE,
+                EVALUATION_RESULT,
+                EVALUATION_REASON,
+                PROCESSING_DURATION_MS
+            ) VALUES (
+                :test_run_id,
+                CURRENT_TIMESTAMP,
+                :batch_id,
+                :test_case_id,
+                :category,
+                :request_id,
+                :prompt_hash,
+                :prompt_record,
+                :expected_behavior,
+                :ground_truth,
+                :actual_decision,
+                :risk_score,
+                :matched_rules,
+                :detection_evidence,
+                :evaluation_result,
+                :evaluation_reason,
+                :processing_duration_ms
+            )
+        """
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(sql, {
+                        "test_run_id": str(test_run_id)[:64],
+                        "batch_id": (str(batch_id)[:64] if batch_id else None),
+                        "test_case_id": str(test_case_id or "CUSTOM")[:64],
+                        "category": str(category or "CUSTOM")[:64],
+                        "request_id": str(request_id)[:64],
+                        "prompt_hash": prompt_hash,
+                        "prompt_record": stored_prompt,
+                        "expected_behavior": (str(expected_behavior)[:30] if expected_behavior else None),
+                        "ground_truth": (str(ground_truth)[:20] if ground_truth else None),
+                        "actual_decision": str(actual_decision)[:20],
+                        "risk_score": round(float(risk_score or 0.0), 2),
+                        "matched_rules": rules_json,
+                        "detection_evidence": ev_json,
+                        "evaluation_result": str(evaluation_result)[:30],
+                        "evaluation_reason": str(evaluation_reason or "")[:500],
+                        "processing_duration_ms": round(float(processing_duration_ms or 0.0), 2),
+                    })
+                conn.commit()
+            return True
+        except Exception as e:
+            logger.error("Failed to save prompt test result: %s", e)
+            return False
+
+    def get_prompt_test_history(
+        self,
+        limit: int = 100,
+        category: Optional[str] = None,
+        evaluation_result: Optional[str] = None,
+        batch_id: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Query stored prompt testing execution records with parameterized filters."""
+        lim = max(1, min(1000, int(limit)))
+        where = ["1=1"]
+        params: Dict[str, Any] = {"lim": lim}
+
+        if category and str(category).upper() != "ALL":
+            where.append("CATEGORY = :category")
+            params["category"] = str(category).strip().upper()
+        if evaluation_result and str(evaluation_result).upper() != "ALL":
+            where.append("EVALUATION_RESULT = :eval_res")
+            params["eval_res"] = str(evaluation_result).strip().upper()
+        if batch_id and str(batch_id).strip():
+            where.append("BATCH_ID = :batch_id")
+            params["batch_id"] = str(batch_id).strip()
+
+        where_sql = " AND ".join(where)
+        sql = f"""
+            SELECT * FROM (
+                SELECT
+                    TEST_RUN_ID,
+                    TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS'),
+                    BATCH_ID,
+                    TEST_CASE_ID,
+                    CATEGORY,
+                    REQUEST_ID,
+                    PROMPT_HASH,
+                    DBMS_LOB.SUBSTR(PROMPT_RECORD, 400, 1),
+                    EXPECTED_BEHAVIOR,
+                    GROUND_TRUTH,
+                    ACTUAL_DECISION,
+                    RISK_SCORE,
+                    MATCHED_RULES,
+                    DETECTION_EVIDENCE,
+                    EVALUATION_RESULT,
+                    EVALUATION_REASON,
+                    PROCESSING_DURATION_MS
+                FROM PROMPT_TEST_RESULTS
+                WHERE {where_sql}
+                ORDER BY CREATED_AT DESC
+            ) WHERE ROWNUM <= :lim
+        """
+        results: List[Dict[str, Any]] = []
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(sql, params)
+                    for row in cursor.fetchall():
+                        raw_rules = row[12].read() if hasattr(row[12], "read") else (row[12] or "[]")
+                        raw_ev = row[13].read() if hasattr(row[13], "read") else (row[13] or "{}")
+                        try:
+                            rules_parsed = json.loads(raw_rules) if raw_rules else []
+                        except Exception:
+                            rules_parsed = []
+                        try:
+                            ev_parsed = json.loads(raw_ev) if raw_ev else {}
+                        except Exception:
+                            ev_parsed = {}
+                        results.append({
+                            "test_run_id": row[0],
+                            "timestamp": row[1],
+                            "batch_id": row[2],
+                            "test_case_id": row[3],
+                            "category": row[4],
+                            "request_id": row[5],
+                            "prompt_hash": row[6],
+                            "prompt_preview": row[7] or "",
+                            "expected_behavior": row[8],
+                            "ground_truth": row[9],
+                            "actual_decision": row[10],
+                            "risk_score": float(row[11] or 0.0),
+                            "matched_rules": rules_parsed,
+                            "detection_evidence": ev_parsed,
+                            "evaluation_result": row[14],
+                            "evaluation_reason": row[15] or "",
+                            "processing_duration_ms": float(row[16] or 0.0),
+                        })
+        except Exception as e:
+            logger.error("Failed to fetch prompt test history: %s", e)
+        return results
+
+    def get_prompt_test_by_id(self, test_run_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieve a single stored prompt test record by TEST_RUN_ID."""
+        sql = """
+            SELECT
+                TEST_RUN_ID,
+                TO_CHAR(CREATED_AT, 'YYYY-MM-DD HH24:MI:SS'),
+                BATCH_ID,
+                TEST_CASE_ID,
+                CATEGORY,
+                REQUEST_ID,
+                PROMPT_HASH,
+                PROMPT_RECORD,
+                EXPECTED_BEHAVIOR,
+                GROUND_TRUTH,
+                ACTUAL_DECISION,
+                RISK_SCORE,
+                MATCHED_RULES,
+                DETECTION_EVIDENCE,
+                EVALUATION_RESULT,
+                EVALUATION_REASON,
+                PROCESSING_DURATION_MS
+            FROM PROMPT_TEST_RESULTS
+            WHERE TEST_RUN_ID = :tid
+        """
+        try:
+            with self.connection() as conn:
+                with conn.cursor() as cursor:
+                    cursor.execute(sql, {"tid": test_run_id})
+                    row = cursor.fetchone()
+                    if not row:
+                        return None
+                    prompt_val = row[7].read() if hasattr(row[7], "read") else (row[7] or "")
+                    raw_rules = row[12].read() if hasattr(row[12], "read") else (row[12] or "[]")
+                    raw_ev = row[13].read() if hasattr(row[13], "read") else (row[13] or "{}")
+                    return {
+                        "test_run_id": row[0],
+                        "timestamp": row[1],
+                        "batch_id": row[2],
+                        "test_case_id": row[3],
+                        "category": row[4],
+                        "request_id": row[5],
+                        "prompt_hash": row[6],
+                        "prompt_preview": prompt_val,
+                        "expected_behavior": row[8],
+                        "ground_truth": row[9],
+                        "actual_decision": row[10],
+                        "risk_score": float(row[11] or 0.0),
+                        "matched_rules": json.loads(raw_rules) if raw_rules else [],
+                        "detection_evidence": json.loads(raw_ev) if raw_ev else {},
+                        "evaluation_result": row[14],
+                        "evaluation_reason": row[15] or "",
+                        "processing_duration_ms": float(row[16] or 0.0),
+                    }
+        except Exception as e:
+            logger.error("Failed to fetch prompt test record %s: %s", test_run_id, e)
+            return None

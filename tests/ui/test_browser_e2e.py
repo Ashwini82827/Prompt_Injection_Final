@@ -1,6 +1,7 @@
 import os
 import threading
 import pytest
+import requests
 from werkzeug.serving import make_server
 
 try:
@@ -13,6 +14,17 @@ EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 HAS_EDGE = os.path.exists(EDGE_PATH)
 
 pytestmark = [pytest.mark.ui, pytest.mark.e2e]
+
+
+def _cdn_reachable() -> bool:
+    try:
+        r = requests.head(
+            "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js",
+            timeout=3,
+        )
+        return r.status_code < 500
+    except Exception:
+        return False
 
 
 @pytest.mark.skipif(not (HAS_PLAYWRIGHT and HAS_EDGE), reason="Playwright + Microsoft Edge required for browser E2E.")
@@ -37,6 +49,18 @@ def test_playwright_real_browser_all_pages_charts_responsive_and_chat_reload(iso
             browser = p.chromium.launch(channel="msedge", headless=True)
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
+            page.set_default_navigation_timeout(45000)
+
+            cdn_ok = _cdn_reachable()
+            if not cdn_ok:
+                page.route(
+                    "https://cdn.jsdelivr.net/**",
+                    lambda route: route.fulfill(
+                        status=200,
+                        content_type="text/css" if route.request.url.endswith(".css") else "application/javascript",
+                        body="",
+                    ),
+                )
 
             console_errors = []
             page_errors = []
@@ -52,10 +76,13 @@ def test_playwright_real_browser_all_pages_charts_responsive_and_chat_reload(iso
 
             # 2. Verify Chart.js canvases render with non-zero bounding box on /dashboard
             page.goto(base_url + "/dashboard", wait_until="domcontentloaded")
-            page.wait_for_timeout(500)
+            page.wait_for_timeout(800)
             for canvas_id in ("#decisionChart", "#riskDistributionChart", "#trendChart"):
                 box = page.locator(canvas_id).bounding_box()
                 assert box is not None and box["width"] > 50 and box["height"] > 50
+            import os
+            os.makedirs("reports/screenshots", exist_ok=True)
+            page.screenshot(path="reports/screenshots/dashboard_live.png", full_page=True)
 
             # 3. Authenticate via Admin Login Modal & verify /approvals /tools /settings access
             page.locator("button:has-text('Admin Login')").click()
@@ -107,6 +134,20 @@ def test_playwright_real_browser_all_pages_charts_responsive_and_chat_reload(iso
             page.reload(wait_until="domcontentloaded")
             page.wait_for_selector("#chatMessages >> text=Explain TLS encryption simply.", timeout=8000)
             page.wait_for_selector("#chatMessages >> text=Mocked Gemini answer", timeout=8000)
+
+            # 4d. Verify /demo real-time SSE dual-panel Prompt Testing execution, analytics & history inspection
+            page.goto(base_url + "/demo", wait_until="domcontentloaded")
+            page.wait_for_selector("#testCasesList button", timeout=8000)
+            page.locator("#btnAnalyzeOnly").click()
+            page.wait_for_selector("#demoStage_LOG_RESPONSE .badge:has-text('COMPLETED')", timeout=8000)
+            page.wait_for_selector("#resEvaluation:has-text('PASS')", timeout=8000)
+            page.wait_for_selector("#testHistoryTableBody >> text=TC_NORM_01", timeout=8000)
+            demo_left = page.locator("#demoLeftReqId").inner_text().strip()
+            demo_right = page.locator("#demoRightReqId").inner_text().strip()
+            assert demo_left.startswith("ID: req_") and demo_left == demo_right
+            assert "PASS" in page.locator("#resEvaluation").inner_text()
+            assert int(page.locator("#anTotal").inner_text().strip()) >= 1
+            page.screenshot(path=os.path.join(shots_dir, "demo_prompt_testing_live.png"), full_page=True)
 
             # 5. Responsive mobile viewport check (375x812 -> navbar toggler & dual panels fit)
             page.set_viewport_size({"width": 375, "height": 812})

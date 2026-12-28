@@ -3,53 +3,79 @@
 {% block title %}Operations Dashboard - Prompt Injection Gateway{% endblock %}
 
 {% block content %}
-<div class="row g-3 mb-4">
-    <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
+<!-- Hero Operations Command Header -->
+<div class="dash-hero-banner mb-4">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
         <div>
-            <h2 class="fw-bold mb-1"><i class="bi bi-shield-shaded text-info me-2"></i>Security Operations Dashboard</h2>
-            <p class="text-secondary small mb-0">Real-time threat monitoring and prompt injection telemetry stored in Oracle Database</p>
+            <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                <span class="badge bg-info bg-opacity-25 text-info border border-info border-opacity-50 px-2 py-1">
+                    <i class="bi bi-broadcast me-1"></i>LIVE SOC TELEMETRY
+                </span>
+                <span class="small font-monospace text-secondary" id="dashLastUpdated">Syncing with Oracle DB...</span>
+            </div>
+            <h2 class="fw-bold mb-1">
+                <i class="bi bi-shield-shaded text-info me-2"></i>Security Operations Dashboard
+            </h2>
+            <p class="text-secondary small mb-0">
+                Real-time prompt injection interception, 4-policy enforcement, and AI gateway posture from Oracle Database 11g XE.
+            </p>
         </div>
         <div class="d-flex gap-2 flex-wrap">
-            <button class="btn btn-outline-info btn-sm" onclick="refreshDashboardStats()">
+            <button class="btn btn-outline-info btn-sm px-3" onclick="refreshDashboardStats()">
                 <i class="bi bi-arrow-clockwise me-1"></i> Refresh Metrics
             </button>
-            <a href="{{ url_for('web.demo_view') }}" class="btn btn-outline-warning btn-sm">
+            <a href="{{ url_for('web.demo_view') }}" class="btn btn-outline-warning btn-sm px-3">
                 <i class="bi bi-play-circle-fill me-1"></i> Test Playground
             </a>
-            <a href="{{ url_for('web.chat_view') }}" class="btn btn-cyber-primary btn-sm">
+            <a href="{{ url_for('web.chat_view') }}" class="btn btn-cyber-primary btn-sm px-3 shadow-sm">
                 <i class="bi bi-chat-dots me-1"></i> Open AI Guard
             </a>
         </div>
     </div>
 </div>
 
-<!-- Real-Time Operational Health Strip (Populated Live from /api/health) -->
-<div class="row g-3 mb-3">
+<!-- Real-Time Infrastructure Health Strip (Populated Live from /api/health) -->
+<div class="row g-3 mb-4">
     <div class="col-md-4">
-        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
-            <div>
-                <div class="text-secondary small fw-bold text-uppercase">Gateway Pipeline</div>
-                <div class="fw-bold text-light" id="dashGatewayStatus">Checking /api/health...</div>
+        <div class="dash-health-card h-100 d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-3 min-w-0 flex-grow-1 overflow-hidden">
+                <div class="dash-health-icon dash-icon-cyan">
+                    <i class="bi bi-shield-check"></i>
+                </div>
+                <div class="min-w-0 flex-grow-1">
+                    <div class="text-secondary small fw-bold text-uppercase">Gateway Pipeline</div>
+                    <div class="fw-bold text-light small text-truncate" id="dashGatewayStatus">Checking /api/health...</div>
+                </div>
             </div>
-            <span class="badge bg-secondary" id="dashGatewayBadge">PENDING</span>
+            <span class="badge bg-secondary flex-shrink-0" id="dashGatewayBadge">PENDING</span>
         </div>
     </div>
     <div class="col-md-4">
-        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
-            <div>
-                <div class="text-secondary small fw-bold text-uppercase">Oracle Database 11g XE</div>
-                <div class="fw-bold text-light" id="dashOracleStatus">Checking connectivity...</div>
+        <div class="dash-health-card h-100 d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-3 min-w-0 flex-grow-1 overflow-hidden">
+                <div class="dash-health-icon dash-icon-amber">
+                    <i class="bi bi-database-fill-check"></i>
+                </div>
+                <div class="min-w-0 flex-grow-1">
+                    <div class="text-secondary small fw-bold text-uppercase">Oracle Database 11g XE</div>
+                    <div class="fw-bold text-light small text-truncate" id="dashOracleStatus">Checking connectivity...</div>
+                </div>
             </div>
-            <span class="badge bg-secondary" id="dashOracleBadge">PENDING</span>
+            <span class="badge bg-secondary flex-shrink-0" id="dashOracleBadge">PENDING</span>
         </div>
     </div>
     <div class="col-md-4">
-        <div class="cyber-card p-3 h-100 d-flex align-items-center justify-content-between">
-            <div>
-                <div class="text-secondary small fw-bold text-uppercase">Google Gemini AI</div>
-                <div class="fw-bold text-light" id="dashGeminiStatus">Checking configuration...</div>
+        <div class="dash-health-card h-100 d-flex align-items-center justify-content-between gap-2">
+            <div class="d-flex align-items-center gap-3 min-w-0 flex-grow-1 overflow-hidden">
+                <div class="dash-health-icon dash-icon-indigo">
+                    <i class="bi bi-stars"></i>
+                </div>
+                <div class="min-w-0 flex-grow-1">
+                    <div class="text-secondary small fw-bold text-uppercase">Google Gemini AI</div>
+                    <div class="fw-bold text-light small text-truncate" id="dashGeminiStatus">Checking configuration...</div>
+                </div>
             </div>
-            <span class="badge bg-secondary" id="dashGeminiBadge">PENDING</span>
+            <span class="badge bg-secondary flex-shrink-0" id="dashGeminiBadge">PENDING</span>
         </div>
     </div>
 </div>
@@ -57,64 +83,110 @@
 <!-- Key Performance Indicators (7 Metric Cards across All 4 Policy Decisions) -->
 <div class="row g-3 mb-4">
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-total">
-            <div class="metric-title">Total Requests</div>
+        <div class="metric-card grad-total h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Total Requests</div>
+                <span class="metric-icon-badge"><i class="bi bi-layers-fill"></i></span>
+            </div>
             <div class="metric-value" id="kpiTotal">0</div>
             <div class="metric-sub"><i class="bi bi-shield-check me-1"></i>Prompts Processed</div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-allow">
-            <div class="metric-title">Allowed</div>
+        <div class="metric-card grad-allow h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Allowed</div>
+                <span class="metric-icon-badge"><i class="bi bi-check-circle-fill"></i></span>
+            </div>
             <div class="metric-value" id="kpiAllow">0</div>
-            <div class="metric-sub"><i class="bi bi-check-circle-fill me-1"></i>Safe to Gemini</div>
+            <div class="metric-sub"><i class="bi bi-send-check me-1"></i>Safe to Gemini</div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-gemini">
-            <div class="metric-title">Sanitized</div>
-            <div class="metric-value text-info" id="kpiSanitize">0</div>
-            <div class="metric-sub"><i class="bi bi-magic me-1"></i>Cleaned &amp; Re-Scanned</div>
+        <div class="metric-card grad-sanitize h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Sanitized</div>
+                <span class="metric-icon-badge"><i class="bi bi-magic"></i></span>
+            </div>
+            <div class="metric-value" id="kpiSanitize">0</div>
+            <div class="metric-sub"><i class="bi bi-funnel-fill me-1"></i>Cleaned &amp; Verified</div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-flag">
-            <div class="metric-title">Flagged</div>
+        <div class="metric-card grad-flag h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Flagged</div>
+                <span class="metric-icon-badge"><i class="bi bi-exclamation-triangle-fill"></i></span>
+            </div>
             <div class="metric-value" id="kpiFlag">0</div>
-            <div class="metric-sub"><i class="bi bi-exclamation-triangle-fill me-1"></i>Admin Review</div>
+            <div class="metric-sub"><i class="bi bi-person-lock me-1"></i>Admin Review Queue</div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-block">
-            <div class="metric-title">Blocked</div>
+        <div class="metric-card grad-block h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Blocked</div>
+                <span class="metric-icon-badge"><i class="bi bi-x-octagon-fill"></i></span>
+            </div>
             <div class="metric-value" id="kpiBlock">0</div>
-            <div class="metric-sub"><i class="bi bi-x-octagon-fill me-1"></i>Stopped Pre-Flight</div>
+            <div class="metric-sub"><i class="bi bi-shield-x me-1"></i>Stopped Pre-Flight</div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl">
-        <div class="metric-card grad-gemini">
-            <div class="metric-title">Gemini Calls</div>
+        <div class="metric-card grad-gemini h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Gemini Calls</div>
+                <span class="metric-icon-badge"><i class="bi bi-stars"></i></span>
+            </div>
             <div class="metric-value" id="kpiGemini">0</div>
-            <div class="metric-sub"><i class="bi bi-stars me-1"></i>Permitted LLM Calls</div>
+            <div class="metric-sub"><i class="bi bi-cpu me-1"></i>Permitted LLM Calls</div>
         </div>
     </div>
     <div class="col-12 col-md-4 col-xl">
-        <div class="metric-card grad-avg">
-            <div class="metric-title">Avg Risk Score</div>
+        <div class="metric-card grad-avg h-100">
+            <div class="d-flex justify-content-between align-items-start">
+                <div class="metric-title">Avg Risk Score</div>
+                <span class="metric-icon-badge"><i class="bi bi-activity"></i></span>
+            </div>
             <div class="metric-value" id="kpiAvgRisk">0.0</div>
-            <div class="metric-sub"><i class="bi bi-activity me-1"></i>Scale 0 - 100</div>
+            <div class="metric-sub"><i class="bi bi-speedometer2 me-1"></i>Scale 0 &ndash; 100</div>
         </div>
     </div>
 </div>
 
-<!-- Interactive Chart.js Visualizations (3 Rows / Columns) -->
+<!-- Gateway Posture Ratios (Derived Live from Oracle /api/stats) -->
 <div class="row g-3 mb-4">
-    <!-- Policy Decision Breakdown (Donut Chart) -->
+    <div class="col-md-6">
+        <div class="cyber-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-2 small">
+                <span class="fw-bold text-info text-uppercase"><i class="bi bi-shield-fill-exclamation me-1"></i>Threat Interception Rate (FLAG + BLOCK)</span>
+                <span class="font-monospace fw-bold text-warning" id="dashInterceptRate">0.0%</span>
+            </div>
+            <div class="progress bg-dark border border-secondary" style="height: 10px;">
+                <div id="dashInterceptBar" class="progress-bar bg-warning wf-bar-fill" style="width: 0%;"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="cyber-card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-2 small">
+                <span class="fw-bold text-info text-uppercase"><i class="bi bi-check2-all me-1"></i>Safe Execution Pass Rate (ALLOW + SANITIZE)</span>
+                <span class="font-monospace fw-bold text-success" id="dashSafePassRate">0.0%</span>
+            </div>
+            <div class="progress bg-dark border border-secondary" style="height: 10px;">
+                <div id="dashSafePassBar" class="progress-bar bg-success wf-bar-fill" style="width: 0%;"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Interactive Chart.js Visualizations (3 Cards) -->
+<div class="row g-3 mb-4">
     <div class="col-lg-4 col-md-6">
         <div class="cyber-card h-100">
             <div class="cyber-card-header d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-pie-chart-fill text-info me-2"></i>Policy Decisions</span>
-                <span class="badge bg-secondary">ALLOW / SANITIZE / FLAG / BLOCK</span>
+                <span class="badge bg-secondary">4 Policies</span>
             </div>
             <div class="card-body d-flex flex-column justify-content-center align-items-center p-3" style="min-height: 280px;">
                 <canvas id="decisionChart" style="max-height: 240px;"></canvas>
@@ -122,12 +194,11 @@
         </div>
     </div>
 
-    <!-- Threat Levels Distribution (Bar Chart) -->
     <div class="col-lg-4 col-md-6">
         <div class="cyber-card h-100">
             <div class="cyber-card-header d-flex justify-content-between align-items-center">
                 <span><i class="bi bi-bar-chart-fill text-warning me-2"></i>Risk Score Distribution</span>
-                <span class="badge bg-secondary">Low - Med - High - Crit</span>
+                <span class="badge bg-secondary">Low &ndash; Crit</span>
             </div>
             <div class="card-body p-3" style="min-height: 280px;">
                 <canvas id="riskDistributionChart" style="max-height: 240px;"></canvas>
@@ -135,7 +206,6 @@
         </div>
     </div>
 
-    <!-- 24-Hour Threat Trends (Line Chart) -->
     <div class="col-lg-4 col-md-12">
         <div class="cyber-card h-100">
             <div class="cyber-card-header d-flex justify-content-between align-items-center">
@@ -153,9 +223,12 @@
 <div class="row g-3 mb-4">
     <div class="col-12">
         <div class="cyber-card">
-            <div class="cyber-card-header d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-clock-history text-cyan me-2"></i>Recent Intercepted Requests (Oracle Database)</span>
-                <a href="{{ url_for('web.logs_view') }}" class="btn btn-outline-info btn-sm py-0">View Full Logs</a>
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-clock-history text-info me-2"></i>Recent Intercepted Requests (Oracle Database)</span>
+                <div class="d-flex gap-2">
+                    <a href="{{ url_for('web.approvals_view') }}" class="btn btn-outline-warning btn-sm py-0">Approval Queue</a>
+                    <a href="{{ url_for('web.logs_view') }}" class="btn btn-outline-info btn-sm py-0">View Full Logs</a>
+                </div>
             </div>
             <div class="table-responsive">
                 <table class="table table-cyber align-middle">
@@ -173,7 +246,7 @@
                     </thead>
                     <tbody id="recentRequestsBody">
                         <tr>
-                            <td colspan="8" class="text-center text-muted py-4">
+                            <td colspan="8" class="text-center text-secondary py-4">
                                 <div class="spinner-border spinner-border-sm text-info me-2"></div>
                                 Querying Oracle Database telemetry...
                             </td>

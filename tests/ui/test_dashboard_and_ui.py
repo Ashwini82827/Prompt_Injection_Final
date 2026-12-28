@@ -9,7 +9,7 @@ pytestmark = pytest.mark.ui
 
 def test_all_web_pages_navigation_responsive_and_404(isolated_client):
     routes = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
-    nav_targets = ["/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
+    nav_targets = ["/dashboard", "/chat", "/logs", "/approvals", "/tools", "/demo", "/settings"]
 
     for route in routes:
         res = isolated_client.get(route)
@@ -52,6 +52,7 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
     ):
         assert token in dash
     assert "rulesTableBody" not in dash
+    assert "Detection Rules" not in dash
 
     # Chat (Dual-Panel Real-Time Execution Tracker + Verification; no Detection Rules widget)
     chat = isolated_client.get("/chat").get_data(as_text=True)
@@ -97,7 +98,7 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
     for token in ("loadRules()", "rulesTableBody", "rulesCountBadge"):
         assert token in rules
 
-    # Demo
+    # Demo (Real SSE Execution Tracker + 10-Category Prompt Testing + Analytics + Export)
     demo = isolated_client.get("/demo").get_data(as_text=True)
     for token in (
         "wfPipelineSvg",
@@ -110,10 +111,22 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
         "runVerifyOnly()",
         "testCasesList",
         "btnRunTest",
+        "btnRunSuite",
+        "btnClearTest",
         "runSelectedTest()",
+        "runCompleteSuite()",
+        "demoLiveTimeline",
+        "demoLeftPanel",
+        "demoRightPanel",
+        "suiteAnalyticsPanel",
+        "testHistoryTableBody",
+        "/api/prompt-tests/export/csv",
+        "/api/prompt-tests/export/json",
         "resDecision",
+        "resEvaluation",
     ):
         assert token in demo
+    assert "rulesTableBody" not in demo
 
     # Settings
     settings = isolated_client.get("/settings").get_data(as_text=True)

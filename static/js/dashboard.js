@@ -52,15 +52,35 @@ async function refreshDashboardStats() {
             );
         }
 
-        // 1. Update KPI Counters
-        document.getElementById('kpiTotal').textContent = stats.total_requests || 0;
-        document.getElementById('kpiAllow').textContent = stats.allowed_requests || 0;
+        // 1. Update KPI Counters & Live Posture Ratios
+        const total = Number(stats.total_requests || 0);
+        const allow = Number(stats.allowed_requests || 0);
+        const san = Number(stats.sanitized_requests || 0);
+        const flag = Number(stats.flagged_requests || 0);
+        const block = Number(stats.blocked_requests || 0);
+
+        document.getElementById('kpiTotal').textContent = total;
+        document.getElementById('kpiAllow').textContent = allow;
         const sanEl = document.getElementById('kpiSanitize');
-        if (sanEl) sanEl.textContent = stats.sanitized_requests || 0;
-        document.getElementById('kpiFlag').textContent = stats.flagged_requests || 0;
-        document.getElementById('kpiBlock').textContent = stats.blocked_requests || 0;
+        if (sanEl) sanEl.textContent = san;
+        document.getElementById('kpiFlag').textContent = flag;
+        document.getElementById('kpiBlock').textContent = block;
         document.getElementById('kpiGemini').textContent = stats.gemini_calls || 0;
         document.getElementById('kpiAvgRisk').textContent = (stats.average_risk_score || 0).toFixed(1);
+
+        const interceptPct = total > 0 ? ((flag + block) / total) * 100 : 0;
+        const safePct = total > 0 ? ((allow + san) / total) * 100 : 0;
+        const irEl = document.getElementById('dashInterceptRate');
+        const irBar = document.getElementById('dashInterceptBar');
+        const spEl = document.getElementById('dashSafePassRate');
+        const spBar = document.getElementById('dashSafePassBar');
+        if (irEl) irEl.textContent = `${interceptPct.toFixed(1)}% (${flag + block} / ${total})`;
+        if (irBar) irBar.style.width = `${Math.min(100, interceptPct).toFixed(1)}%`;
+        if (spEl) spEl.textContent = `${safePct.toFixed(1)}% (${allow + san} / ${total})`;
+        if (spBar) spBar.style.width = `${Math.min(100, safePct).toFixed(1)}%`;
+
+        const updEl = document.getElementById('dashLastUpdated');
+        if (updEl) updEl.textContent = `Updated ${new Date().toLocaleTimeString()}`;
 
         // 2. Render / Update Decision Donut Chart
         renderDecisionChart(stats.decision_distribution || { ALLOW: 0, SANITIZE: 0, FLAG: 0, BLOCK: 0 });
@@ -81,6 +101,7 @@ async function refreshDashboardStats() {
 }
 
 function renderDecisionChart(dist) {
+    if (typeof Chart === 'undefined') return;
     const ctx = document.getElementById('decisionChart').getContext('2d');
     const dataValues = [dist.ALLOW || 0, dist.SANITIZE || 0, dist.FLAG || 0, dist.BLOCK || 0];
 
@@ -124,6 +145,7 @@ function renderDecisionChart(dist) {
 }
 
 function renderRiskDistributionChart(dist) {
+    if (typeof Chart === 'undefined') return;
     const ctx = document.getElementById('riskDistributionChart').getContext('2d');
     const labels = ['LOW (0-30)', 'MEDIUM (31-70)', 'HIGH (71-89)', 'CRITICAL (90-100)'];
     const dataValues = [dist.LOW || 0, dist.MEDIUM || 0, dist.HIGH || 0, dist.CRITICAL || 0];
@@ -159,6 +181,7 @@ function renderRiskDistributionChart(dist) {
 }
 
 function renderTrendChart(trends) {
+    if (typeof Chart === 'undefined') return;
     const ctx = document.getElementById('trendChart').getContext('2d');
     const labels = trends.length ? trends.map(t => t.hour ? t.hour.split(' ')[1] : '') : ['Current'];
     const totals = trends.length ? trends.map(t => t.total) : [0];
@@ -214,7 +237,7 @@ function renderRecentRequests(requests) {
     tbody.innerHTML = '';
 
     if (!requests || requests.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No security requests logged in Oracle Database yet. Try running a test prompt in AI Chat!</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-secondary py-4">No security requests logged in Oracle Database yet. Try running a test prompt in AI Chat!</td></tr>';
         return;
     }
 
@@ -227,6 +250,9 @@ function renderRecentRequests(requests) {
             '<span class="badge bg-success-subtle text-success border border-success"><i class="bi bi-stars me-1"></i>Called</span>' :
             '<span class="badge bg-danger-subtle text-danger border border-danger"><i class="bi bi-x-circle me-1"></i>Never</span>';
 
+        const score = Number(r.risk_score || 0);
+        const meterCls = score <= 30 ? 'bg-success' : (score <= 70 ? 'bg-warning' : 'bg-danger');
+
         tr.innerHTML = `
             <td class="text-secondary small font-monospace">${r.time}</td>
             <td class="small font-monospace text-info">${r.request_id}</td>
@@ -235,12 +261,19 @@ function renderRecentRequests(requests) {
                     ${escapeHtml(r.prompt || 'Empty')}
                 </span>
             </td>
-            <td><strong>${r.risk_score}</strong>/100</td>
+            <td style="min-width: 110px;">
+                <div class="d-flex justify-content-between small mb-1">
+                    <strong>${score.toFixed(1)}</strong><span class="text-secondary">/100</span>
+                </div>
+                <div class="progress bg-dark" style="height: 5px;">
+                    <div class="progress-bar ${meterCls}" style="width: ${Math.max(4, Math.min(100, score))}%;"></div>
+                </div>
+            </td>
             <td><span class="small text-secondary">${r.risk_level}</span></td>
             <td><span class="${badgeClass}">${r.policy_decision}</span></td>
             <td>${geminiStatus}</td>
             <td>
-                <a href="/logs?search=${r.request_id}" class="btn btn-outline-info btn-sm py-0 px-2">
+                <a href="/logs?search=${r.request_id}" class="btn btn-outline-info btn-sm py-0 px-2" title="View Full Log">
                     <i class="bi bi-eye"></i>
                 </a>
             </td>

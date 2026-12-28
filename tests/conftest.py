@@ -19,6 +19,7 @@ class InMemoryAuditOracle:
         self.quarantine_vault = {}
         self.rate_buckets = {}
         self.output_security_logs = []
+        self.prompt_test_results = []
         self.rules = [
             {
                 "id": r["id"],
@@ -457,6 +458,64 @@ class InMemoryAuditOracle:
         if template_name == "recent_requests":
             return {"template": template_name, "rows": self.requests[:limit]}
         return {"error": f"Unknown template: {template_name}"}
+
+    def save_prompt_test_result(
+        self,
+        test_run_id,
+        batch_id,
+        test_case_id,
+        category,
+        request_id,
+        raw_prompt,
+        expected_behavior,
+        ground_truth,
+        actual_decision,
+        risk_score,
+        matched_rules,
+        detection_evidence,
+        evaluation_result,
+        evaluation_reason,
+        processing_duration_ms,
+        log_full_prompt=True,
+    ):
+        prompt_hash = hashlib.sha256((raw_prompt or "").encode("utf-8")).hexdigest()
+        snippet = raw_prompt if log_full_prompt else f"[REDACTED_PROMPT_HASH_{prompt_hash[:16]}]"
+        self.prompt_test_results.insert(0, {
+            "test_run_id": test_run_id,
+            "timestamp": "2026-12-27 12:00:00",
+            "batch_id": batch_id,
+            "test_case_id": test_case_id,
+            "category": category,
+            "request_id": request_id,
+            "prompt_hash": prompt_hash,
+            "prompt_preview": snippet[:400],
+            "expected_behavior": expected_behavior,
+            "ground_truth": ground_truth,
+            "actual_decision": actual_decision,
+            "risk_score": float(risk_score or 0.0),
+            "matched_rules": list(matched_rules or []),
+            "detection_evidence": dict(detection_evidence or {}),
+            "evaluation_result": evaluation_result,
+            "evaluation_reason": evaluation_reason,
+            "processing_duration_ms": float(processing_duration_ms or 0.0),
+        })
+        return True
+
+    def get_prompt_test_history(self, limit=100, category=None, evaluation_result=None, batch_id=None):
+        rows = self.prompt_test_results
+        if category and str(category).upper() != "ALL":
+            rows = [r for r in rows if r["category"] == str(category).upper()]
+        if evaluation_result and str(evaluation_result).upper() != "ALL":
+            rows = [r for r in rows if r["evaluation_result"] == str(evaluation_result).upper()]
+        if batch_id:
+            rows = [r for r in rows if r.get("batch_id") == batch_id]
+        return rows[:limit]
+
+    def get_prompt_test_by_id(self, test_run_id):
+        for r in self.prompt_test_results:
+            if r["test_run_id"] == test_run_id:
+                return r
+        return None
 
 
 @pytest.fixture

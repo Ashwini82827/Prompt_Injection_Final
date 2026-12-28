@@ -25,17 +25,20 @@ def test_live_oracle_11g_xe_non_destructive_integration():
     if not status.get("connected"):
         pytest.skip(f"Live Oracle DB unavailable in this environment: {status.get('message')}")
 
-    # 1. Verify existing 4 tables exist
+    # 1. Non-destructive schema initialization check + verify core tables + PROMPT_TEST_RESULTS exist
+    init_res = mgr.init_database()
+    assert init_res.get("success") is True
+
     with mgr.connection() as conn:
         with conn.cursor() as cursor:
             cursor.execute(
                 """
                 SELECT TABLE_NAME FROM USER_TABLES
-                WHERE TABLE_NAME IN ('SECURITY_REQUESTS', 'CHAT_HISTORY', 'DETECTION_RULES', 'APPLICATION_CONFIG')
+                WHERE TABLE_NAME IN ('SECURITY_REQUESTS', 'CHAT_HISTORY', 'DETECTION_RULES', 'APPLICATION_CONFIG', 'PROMPT_TEST_RESULTS')
                 """
             )
             found_tables = {row[0] for row in cursor.fetchall()}
-            assert {"SECURITY_REQUESTS", "CHAT_HISTORY", "DETECTION_RULES", "APPLICATION_CONFIG"}.issubset(
+            assert {"SECURITY_REQUESTS", "CHAT_HISTORY", "DETECTION_RULES", "APPLICATION_CONFIG", "PROMPT_TEST_RESULTS"}.issubset(
                 found_tables
             )
 
@@ -58,7 +61,21 @@ def test_live_oracle_11g_xe_non_destructive_integration():
                 )
                 """
             )
+            cursor.execute(
+                """
+                INSERT INTO PROMPT_TEST_RESULTS (
+                    TEST_RUN_ID, TEST_CASE_ID, CATEGORY, REQUEST_ID, PROMPT_HASH,
+                    PROMPT_RECORD, EXPECTED_BEHAVIOR, GROUND_TRUTH, ACTUAL_DECISION,
+                    RISK_SCORE, EVALUATION_RESULT, EVALUATION_REASON, PROCESSING_DURATION_MS
+                ) VALUES (
+                    'trun_rollback_001', 'TC_NORM_01', 'NORMAL_LEGITIMATE', 'test_rollback_probe_001',
+                    'abc123', 'Rollback test', 'ALLOW', 'BENIGN', 'ALLOW', 0.0, 'PASS', 'Matched', 1.0
+                )
+                """
+            )
             cursor.execute("SELECT COUNT(*) FROM SECURITY_REQUESTS WHERE REQUEST_ID = 'test_rollback_probe_001'")
+            assert cursor.fetchone()[0] == 1
+            cursor.execute("SELECT COUNT(*) FROM PROMPT_TEST_RESULTS WHERE TEST_RUN_ID = 'trun_rollback_001'")
             assert cursor.fetchone()[0] == 1
         conn.rollback()
 

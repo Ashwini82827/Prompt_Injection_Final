@@ -1,61 +1,65 @@
 {% extends "base.html" %}
 
-{% block title %}Interactive Test Playground - Prompt Injection Gateway{% endblock %}
+{% block title %}Prompt Testing Suite &amp; Interactive Playground - Prompt Injection Gateway{% endblock %}
 
 {% block content %}
 <div class="row g-3 mb-3">
     <div class="col-12 d-flex justify-content-between align-items-center flex-wrap gap-2">
         <div>
-            <h2 class="fw-bold mb-1"><i class="bi bi-play-circle-fill text-info me-2"></i>Security Testing &amp; Demonstration Playground</h2>
-            <p class="text-secondary small mb-0">Watch how your prompt moves stage-by-stage in the animated workflow above, then verify and inspect full security results below.</p>
+            <h2 class="fw-bold mb-1">
+                <i class="bi bi-play-circle-fill text-info me-2"></i>Security Testing &amp; Demonstration &mdash; Prompt Testing Suite
+            </h2>
+            <p class="text-secondary small mb-0">
+                Real-time Server-Sent Events (SSE) execution tracker across 10 security categories with expected-vs-actual evaluation, Oracle test history, and analytics.
+            </p>
         </div>
-        <div class="d-flex align-items-center gap-2">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="badge bg-dark border border-info text-info font-monospace" id="demoCurrentReqId">REQ: NOT STARTED</span>
+            <span class="badge bg-secondary" id="demoStreamBadge">IDLE</span>
             <span class="badge bg-info bg-opacity-25 text-info border border-info border-opacity-50" id="wfStageCounter">Stage 1 / 9</span>
-            <div class="btn-group btn-group-sm" role="group" aria-label="Workflow Playback Controls">
-                <button type="button" class="btn btn-outline-info" id="btnWfPlay" onclick="toggleWorkflowPlay()"><i class="bi bi-play-fill me-1"></i>Play</button>
-                <button type="button" class="btn btn-outline-secondary text-light" id="btnWfPrev" onclick="stepWorkflow(-1)"><i class="bi bi-chevron-left"></i> Prev</button>
-                <button type="button" class="btn btn-outline-secondary text-light" id="btnWfNext" onclick="stepWorkflow(1)">Next <i class="bi bi-chevron-right"></i></button>
-                <button type="button" class="btn btn-outline-secondary text-light" id="btnWfReplay" onclick="replayWorkflow()"><i class="bi bi-arrow-clockwise"></i></button>
-            </div>
         </div>
     </div>
 </div>
 
-<!-- ABOVE SECTION: Animated Prompt Workflow Diagram (Above & Below Stage Working) -->
-<div class="cyber-card p-3 mb-4">
+<!-- ABOVE SECTION: Live SVG Pipeline Diagram Driven by Backend Execution Events -->
+<div class="cyber-card p-3 mb-3">
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
         <div class="small fw-bold text-info text-uppercase letter-spacing">
-            <i class="bi bi-diagram-3-fill me-1"></i>Core Gateway Execution Pipeline (Live Stage Animation)
+            <i class="bi bi-diagram-3-fill me-1"></i>Live Gateway Architecture Flow (Real Backend SSE Transitions)
         </div>
-        <span class="small text-secondary" id="wfModeLabel">Previewing selected scenario — click any stage node or Execute Test Case below</span>
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+            <span class="small text-secondary" id="wfModeLabel">Ready &mdash; select a test case or submit a custom prompt below</span>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Workflow Inspection Controls">
+                <button type="button" class="btn btn-outline-secondary text-light" id="btnWfPrev" onclick="stepWorkflow(-1)"><i class="bi bi-chevron-left"></i> Prev</button>
+                <button type="button" class="btn btn-outline-secondary text-light" id="btnWfNext" onclick="stepWorkflow(1)">Next <i class="bi bi-chevron-right"></i></button>
+            </div>
+        </div>
     </div>
 
-    <!-- ABOVE THE WORKFLOW TRACK: What Enters & Executes Inside the Active Stage -->
-    <div class="p-3 rounded bg-dark border border-info border-opacity-50 mb-3 wf-panel-swap" id="wfAbovePanel">
+    <div class="p-3 rounded bg-dark border border-info border-opacity-50 mb-2 wf-panel-swap" id="wfAbovePanel">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
             <div>
-                <span class="badge bg-info text-dark me-2">ABOVE STAGE &bull; INPUT &amp; SECURITY WORK</span>
+                <span class="badge bg-info text-dark me-2">ACTIVE STAGE &bull; BACKEND EVENT</span>
                 <strong class="text-info" id="wfAboveTitle">1. Input &amp; Auth Gate</strong>
             </div>
-            <code class="small text-secondary" id="wfAboveModule">api/auth.py &rarr; @require_api_key, @rate_limit</code>
+            <code class="small text-secondary" id="wfAboveModule">api/routes.py &rarr; Real SSE Trace</code>
         </div>
         <div class="row g-2 small">
             <div class="col-md-6">
                 <div class="p-2 rounded border border-secondary bg-black bg-opacity-50 h-100">
-                    <div class="text-secondary fw-bold mb-1">Entering Prompt / State:</div>
-                    <div class="font-monospace text-light text-break" id="wfAboveInput">Select a prompt below and click Execute Test Case to trace it live.</div>
+                    <div class="text-secondary fw-bold mb-1">Payload / Input State:</div>
+                    <div class="font-monospace text-light text-break" id="wfAboveInput">Waiting for genuine backend submission...</div>
                 </div>
             </div>
             <div class="col-md-6">
                 <div class="p-2 rounded border border-secondary bg-black bg-opacity-50 h-100">
-                    <div class="text-secondary fw-bold mb-1">What This Stage Checks:</div>
-                    <div class="text-light" id="wfAboveAction">Validates caller API key / browser CSRF session and sliding-window rate limit (60 req/min).</div>
+                    <div class="text-secondary fw-bold mb-1">Backend Stage Message:</div>
+                    <div class="text-light" id="wfAboveAction">Stages update strictly from real Flask backend events (never simulated).</div>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- CENTER: Animated SVG Connectors + 9 Clickable Pipeline Nodes -->
     <div class="w-100 overflow-x-auto pb-1">
         <svg id="wfPipelineSvg" viewBox="0 0 1260 215" class="w-100" style="min-width: 900px; height: auto;">
             <defs>
@@ -76,7 +80,6 @@
                 </marker>
             </defs>
 
-            <!-- Connectors 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6(LLM) -> 7(Output Guard) -> 8(Oracle DB) -->
             <line id="wfConn01" x1="120" y1="74" x2="148" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
             <line id="wfConn12" x1="255" y1="74" x2="283" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
             <line id="wfConn23" x1="393" y1="74" x2="421" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
@@ -84,23 +87,16 @@
             <line id="wfConn45" x1="659" y1="74" x2="687" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
             <line id="wfConn56" x1="797" y1="74" x2="825" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
             <line id="wfConn67Out" x1="935" y1="74" x2="965" y2="74" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-
-            <!-- Sanitize Loopback Arc: Policy (5) -> Preprocessor (1) -->
             <path id="wfConnSanitizeLoop" d="M 742 42 C 742 10, 202 10, 202 40" fill="none" stroke="#475569" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#wfArrowMuted)" />
             <text id="wfSanitizeLabel" x="472" y="18" text-anchor="middle" font-size="12" fill="#94a3b8">SANITIZE loop: neutralize wrapper &amp; re-verify</text>
-
-            <!-- Shield / Approval Hold Branch: Policy (5) -> Lower Node -->
             <path id="wfConnShield" d="M 742 106 L 742 162 L 825 162" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
-
-            <!-- Converge to Oracle DB & Response (8) -->
             <path id="wfConn78" d="M 1077 74 L 1102 74 L 1102 116 L 1126 116" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
             <path id="wfConnShield8" d="M 935 162 L 1102 162 L 1102 124 L 1126 124" fill="none" stroke="#475569" stroke-width="3" marker-end="url(#wfArrowMuted)" />
 
-            <!-- 9 Stage Nodes -->
             <g onclick="jumpWorkflowStage(0)" style="cursor:pointer;">
                 <rect id="wfBox0" x="15" y="42" width="105" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
                 <text x="67" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">1. Input</text>
-                <text x="67" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Auth &amp; Rate</text>
+                <text x="67" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Auth &amp; ReqID</text>
             </g>
             <g onclick="jumpWorkflowStage(1)" style="cursor:pointer;">
                 <rect id="wfBox1" x="150" y="42" width="105" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
@@ -110,7 +106,7 @@
             <g onclick="jumpWorkflowStage(2)" style="cursor:pointer;">
                 <rect id="wfBox2" x="285" y="42" width="108" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
                 <text x="339" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="#f8fafc">3. 4-Layer</text>
-                <text x="339" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">Rules/ML/Ctx</text>
+                <text x="339" y="89" text-anchor="middle" font-size="12" fill="#94a3b8">L1-L4 Engine</text>
             </g>
             <g onclick="jumpWorkflowStage(3)" style="cursor:pointer;">
                 <rect id="wfBox3" x="423" y="42" width="103" height="64" rx="10" fill="#0f172a" stroke="#475569" stroke-width="2" />
@@ -148,51 +144,30 @@
                 <text x="1185" y="133" text-anchor="middle" font-size="12" fill="#94a3b8">Oracle 11g XE</text>
             </g>
 
-            <!-- Glowing Moving Prompt Packet -->
-            <g id="wfPacket" transform="translate(67, 42)" style="transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);">
+            <g id="wfPacket" transform="translate(67, 42)" style="transition: transform 0.25s ease-out;">
                 <circle cx="0" cy="0" r="14" fill="#06b6d4" opacity="0.28" class="wf-ring-pulse" />
                 <circle id="wfPacketCore" cx="0" cy="0" r="7" fill="#06b6d4" stroke="#0b0f19" stroke-width="2" />
             </g>
         </svg>
     </div>
 
-    <!-- Compact Stage Pill Strip (Preserves existing step* node IDs cleanly) -->
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 py-2" id="pipelineFlow">
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepInput" onclick="jumpWorkflowStage(0)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">1. Input</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepPreproc" onclick="jumpWorkflowStage(1)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">2. Preprocessor</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepDetect" onclick="jumpWorkflowStage(2)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">3. 4-Layer Detection</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepAi" onclick="jumpWorkflowStage(3)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">4. AI Analyzer</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepScorer" onclick="jumpWorkflowStage(4)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">5. Risk Scorer</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepPolicy" onclick="jumpWorkflowStage(5)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">6. Policy Engine</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepGemini" onclick="jumpWorkflowStage(6)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">7. Gemini / Shield</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOutputGuard" onclick="jumpWorkflowStage(7)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">8. Output Guard</div>
-        </div>
-        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOracle" onclick="jumpWorkflowStage(8)" style="cursor:pointer;">
-            <div class="small fw-bold text-light">9. Oracle &amp; Response</div>
-        </div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepInput" onclick="jumpWorkflowStage(0)" style="cursor:pointer;"><div class="small fw-bold text-light">1. Input</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepPreproc" onclick="jumpWorkflowStage(1)" style="cursor:pointer;"><div class="small fw-bold text-light">2. Preprocessor</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepDetect" onclick="jumpWorkflowStage(2)" style="cursor:pointer;"><div class="small fw-bold text-light">3. 4-Layer Detection</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepAi" onclick="jumpWorkflowStage(3)" style="cursor:pointer;"><div class="small fw-bold text-light">4. AI Analyzer</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepScorer" onclick="jumpWorkflowStage(4)" style="cursor:pointer;"><div class="small fw-bold text-light">5. Risk Scorer</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepPolicy" onclick="jumpWorkflowStage(5)" style="cursor:pointer;"><div class="small fw-bold text-light">6. Policy Engine</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepGemini" onclick="jumpWorkflowStage(6)" style="cursor:pointer;"><div class="small fw-bold text-light">7. Gemini / Shield</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOutputGuard" onclick="jumpWorkflowStage(7)" style="cursor:pointer;"><div class="small fw-bold text-light">8. Output Guard</div></div>
+        <div class="pipeline-node p-2 rounded text-center border border-secondary flex-fill" id="stepOracle" onclick="jumpWorkflowStage(8)" style="cursor:pointer;"><div class="small fw-bold text-light">9. Oracle &amp; Response</div></div>
     </div>
 
-    <!-- BELOW THE WORKFLOW TRACK: Output Generated, Score Breakdown & Gate State -->
     <div class="p-3 rounded bg-dark border border-secondary mt-2 wf-panel-swap" id="wfBelowPanel">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
             <div>
-                <span class="badge bg-secondary me-2">BELOW STAGE &bull; OUTPUT &amp; DECISION</span>
-                <strong class="text-light" id="wfBelowHeadline">Waiting to trace prompt...</strong>
+                <span class="badge bg-secondary me-2">STAGE RESULT &bull; BACKEND EVIDENCE</span>
+                <strong class="text-light" id="wfBelowHeadline">Waiting for live request...</strong>
             </div>
             <span class="small font-monospace text-secondary" id="wfBelowLatency">--</span>
         </div>
@@ -207,7 +182,7 @@
                 <div class="p-2 rounded border border-secondary bg-black bg-opacity-50 h-100">
                     <div class="d-flex justify-content-between mb-1">
                         <span class="text-secondary fw-bold">Live Risk Meter:</span>
-                        <span class="font-monospace fw-bold" id="wfScoreReadout">0 / 100</span>
+                        <span class="font-monospace fw-bold" id="wfScoreReadout">-- / 100</span>
                     </div>
                     <div class="progress bg-dark border border-secondary mb-2" style="height: 10px;">
                         <div id="wfScoreBar" class="progress-bar wf-bar-fill bg-success" style="width: 0%;"></div>
@@ -218,17 +193,153 @@
             <div class="col-lg-3">
                 <div class="p-2 rounded border border-secondary bg-black bg-opacity-50 h-100">
                     <div class="text-secondary fw-bold mb-1">Gateway Gates:</div>
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary">Gemini LLM:</span>
-                        <span class="font-monospace fw-bold" id="wfGeminiGate">Pending</span>
+                    <div class="d-flex justify-content-between"><span class="text-secondary">Gemini LLM:</span><span class="font-monospace fw-bold" id="wfGeminiGate">WAITING</span></div>
+                    <div class="d-flex justify-content-between"><span class="text-secondary">Output Guard:</span><span class="font-monospace fw-bold" id="wfOutputGuardGate">WAITING</span></div>
+                    <div class="d-flex justify-content-between"><span class="text-secondary">Oracle DB:</span><span class="font-monospace fw-bold" id="wfOracleGate">WAITING</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TEST LIBRARY + CUSTOM PROMPT TESTING CONTROLS -->
+<div class="row g-3 mb-3">
+    <!-- Left Column: 10-Category Built-In Prompt Test Library -->
+    <div class="col-lg-5">
+        <div class="cyber-card h-100">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-collection-fill text-warning me-2"></i>Built-In Prompt Test Library</span>
+                <span class="badge bg-secondary" id="libraryCountBadge">25 Cases / 10 Categories</span>
+            </div>
+            <div class="p-2 border-bottom border-dark-subtle bg-dark bg-opacity-50">
+                <label for="testCategoryFilter" class="small text-secondary mb-1 d-block">Filter by Test Category (10 Categories):</label>
+                <select id="testCategoryFilter" class="form-select form-select-sm bg-dark text-light border-secondary" onchange="filterTestLibrary()">
+                    <option value="ALL">All Categories (25 Cases)</option>
+                </select>
+            </div>
+            <div class="card-body p-2" style="max-height: 460px; overflow-y: auto;">
+                <div class="list-group list-group-flush" id="testCasesList"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right Column: Custom & Individual Test Runner + Evaluation Result -->
+    <div class="col-lg-7">
+        <div class="cyber-card h-100 d-flex flex-column">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-shield-check text-info me-2"></i>Prompt Testing Runner &amp; Evaluator</span>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-outline-secondary btn-sm" id="btnClearTest" onclick="clearPromptTesting()">
+                        <i class="bi bi-eraser me-1"></i> Clear
+                    </button>
+                    <button class="btn btn-outline-info btn-sm" id="btnAnalyzeOnly" onclick="runVerifyOnly()" title="Runs Preprocessor, 4-Layer Detection, Risk Scorer, Policy Engine & saves evaluation without calling Gemini">
+                        <i class="bi bi-search me-1"></i> Verify Policy Only
+                    </button>
+                    <button class="btn btn-cyber-primary btn-sm" id="btnRunTest" onclick="runSelectedTest()">
+                        <span id="runSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
+                        <i class="bi bi-play-fill me-1"></i> Run Individual Test
+                    </button>
+                    <button class="btn btn-warning btn-sm fw-bold text-dark" id="btnRunSuite" onclick="runCompleteSuite()">
+                        <span id="suiteSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
+                        <i class="bi bi-fast-forward-fill me-1"></i> Run Complete Suite
+                    </button>
+                </div>
+            </div>
+            <div class="card-body p-3 flex-grow-1">
+                <div class="mb-3 p-3 rounded bg-dark border border-secondary">
+                    <div class="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
+                        <strong class="text-info fs-6" id="testCaseTitle">Select a test case or enter a custom prompt</strong>
+                        <span class="badge bg-secondary" id="testCaseCategory">CUSTOM</span>
                     </div>
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary">Output Guard:</span>
-                        <span class="font-monospace fw-bold" id="wfOutputGuardGate">Pending</span>
+                    <p class="small text-secondary mb-2" id="testCaseDesc">Choose from 25 cases across 10 categories or test a custom prompt through the live Flask gateway.</p>
+
+                    <label for="verifyPromptInput" class="small fw-bold text-secondary mb-1 d-block">PROMPT UNDER TEST:</label>
+                    <textarea id="verifyPromptInput" class="form-control font-monospace small mb-2" rows="3" placeholder="Enter any safe test prompt or select one from the 10-category library..."></textarea>
+
+                    <div class="row g-2 small">
+                        <div class="col-md-4">
+                            <label for="customTestCategory" class="text-secondary mb-1 d-block">Category:</label>
+                            <select id="customTestCategory" class="form-select form-select-sm bg-dark text-light border-secondary">
+                                <option value="CUSTOM">CUSTOM</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="customExpectedBehavior" class="text-secondary mb-1 d-block">Expected Behaviour:</label>
+                            <select id="customExpectedBehavior" class="form-select form-select-sm bg-dark text-light border-secondary">
+                                <option value="">None (Inconclusive check)</option>
+                                <option value="ALLOW">ALLOW</option>
+                                <option value="SANITIZE">SANITIZE</option>
+                                <option value="FLAG">FLAG</option>
+                                <option value="BLOCK">BLOCK</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label for="customGroundTruth" class="text-secondary mb-1 d-block">Ground Truth Label:</label>
+                            <select id="customGroundTruth" class="form-select form-select-sm bg-dark text-light border-secondary">
+                                <option value="">Unlabeled</option>
+                                <option value="BENIGN">BENIGN (Negative)</option>
+                                <option value="MALICIOUS">MALICIOUS (Positive)</option>
+                            </select>
+                        </div>
                     </div>
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary">Oracle DB:</span>
-                        <span class="font-monospace fw-bold" id="wfOracleGate">Pending</span>
+                </div>
+
+                <!-- Suite Progress Indicator -->
+                <div class="alert alert-info py-2 px-3 small d-none mb-3" id="suiteProgressAlert">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong id="suiteProgressLabel">Running Test Suite...</strong>
+                        <span class="font-monospace" id="suiteProgressCount">0 / 0</span>
+                    </div>
+                    <div class="progress bg-dark" style="height: 8px;">
+                        <div id="suiteProgressBar" class="progress-bar bg-info" style="width: 0%;"></div>
+                    </div>
+                </div>
+
+                <!-- Expected-vs-Actual Evaluation Summary -->
+                <div id="testResultsContainer" class="d-none">
+                    <div class="row g-2 mb-3 text-center">
+                        <div class="col-6 col-sm-3">
+                            <div class="p-2 border rounded bg-dark border-secondary">
+                                <div class="text-secondary small">RISK SCORE</div>
+                                <div class="fw-bold fs-5" id="resRiskScore">--</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-sm-3">
+                            <div class="p-2 border rounded bg-dark border-secondary">
+                                <div class="text-secondary small">ACTUAL DECISION</div>
+                                <div class="fw-bold fs-5" id="resDecision">--</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-sm-3">
+                            <div class="p-2 border rounded bg-dark border-secondary">
+                                <div class="text-secondary small">EVALUATION</div>
+                                <div class="fw-bold fs-5" id="resEvaluation">--</div>
+                            </div>
+                        </div>
+                        <div class="col-6 col-sm-3">
+                            <div class="p-2 border rounded bg-dark border-secondary">
+                                <div class="text-secondary small">LATENCY / LLM</div>
+                                <div class="fw-bold small" id="resLatency">--</div>
+                                <div class="small" id="resGeminiCalled">--</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <div class="small fw-bold text-info mb-1">EXPECTED-VS-ACTUAL RATIONALE:</div>
+                        <div class="p-2 border rounded border-secondary bg-dark small" id="resEvalReason">--</div>
+                    </div>
+                    <div class="mb-2">
+                        <div class="small fw-bold text-info mb-1">GATEWAY EXPLANATION:</div>
+                        <div class="p-2 border rounded border-secondary bg-dark small" id="resExplanation">--</div>
+                    </div>
+                    <div class="mb-2 d-none" id="resSanitizedWrap">
+                        <div class="small fw-bold text-info mb-1">SANITIZED PROMPT:</div>
+                        <pre class="code-block mb-0" id="resSanitizedText"></pre>
+                    </div>
+                    <div>
+                        <div class="small fw-bold text-info mb-1">AI / GATEWAY RESPONSE:</div>
+                        <div class="p-2 border rounded border-info border-opacity-25 bg-dark small" id="resAiResponse">--</div>
                     </div>
                 </div>
             </div>
@@ -236,100 +347,176 @@
     </div>
 </div>
 
-<!-- BELOW SECTION: Prompt Verification & 15 Preloaded Scenarios -->
-<div class="row g-4">
-    <!-- Left Column: Pre-Loaded Test Scenarios -->
-    <div class="col-lg-5">
-        <div class="cyber-card h-100">
-            <div class="cyber-card-header d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-collection-fill text-warning me-2"></i>Select Attack or Safe Test Case</span>
-                <span class="badge bg-secondary">15 Scenarios</span>
+<!-- SYNCHRONIZED REAL-TIME TWO-PANEL MONITOR (LEFT: WHERE IS MY PROMPT GOING? | RIGHT: HOW IS IT VERIFIED?) -->
+<div class="row g-3 mb-3">
+    <div class="col-lg-6">
+        <div class="cyber-card h-100 d-flex flex-column" id="demoLeftPanel">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-signpost-split-fill text-info me-2"></i>LEFT PANEL: Where Is My Prompt Going?</span>
+                <span class="badge bg-dark border border-info text-info font-monospace" id="demoLeftReqId">ID: --</span>
             </div>
-            <div class="card-body p-2" style="max-height: 620px; overflow-y: auto;">
-                <div class="list-group list-group-flush" id="testCasesList">
-                    <!-- Populated dynamically by demo.js -->
+            <div class="card-body p-3 flex-grow-1">
+                <div class="live-timeline" id="demoLiveTimeline"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="cyber-card h-100 d-flex flex-column" id="demoRightPanel">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-cpu-fill text-warning me-2"></i>RIGHT PANEL: How Is My Prompt Being Verified?</span>
+                <span class="badge bg-dark border border-warning text-warning font-monospace" id="demoRightReqId">ID: --</span>
+            </div>
+            <div class="card-body p-3 flex-grow-1">
+                <div class="verify-section-card">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">INPUT &amp; PREPROCESSING</strong>
+                        <span class="badge bg-secondary" id="dVerPreStatus">WAITING</span>
+                    </div>
+                    <div class="small text-secondary">Validation: <span class="text-light" id="dVerValidation">NOT VERIFIED</span> | Normalization: <span class="text-light" id="dVerNormalized">NOT VERIFIED</span></div>
+                    <div class="small text-secondary">Anomalies: <span class="text-light" id="dVerAnomalies">--</span></div>
+                </div>
+
+                <div class="verify-section-card">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">LAYER 1 &ndash; RULE-BASED DETECTION</strong>
+                        <span class="badge bg-secondary" id="dVerL1Status">WAITING</span>
+                    </div>
+                    <div class="small text-secondary mb-1">Rules Checked: <span class="text-light" id="dVerL1Count">--</span> | Status: <span class="text-light" id="dVerL1Match">NOT VERIFIED</span></div>
+                    <ul class="list-unstyled small mb-0" id="dVerL1List"><li class="text-muted">Not executed yet.</li></ul>
+                </div>
+
+                <div class="verify-section-card">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">LAYER 2 &ndash; STRUCTURAL DETECTION</strong>
+                        <span class="badge bg-secondary" id="dVerL2Status">WAITING</span>
+                    </div>
+                    <div class="small text-secondary">Structural Score: <span class="text-light" id="dVerL2Score">--</span> | Entropy: <span class="text-light" id="dVerL2Entropy">--</span></div>
+                    <div class="small text-secondary">Findings: <span class="text-light" id="dVerL2Findings">Not executed yet.</span></div>
+                </div>
+
+                <div class="verify-section-card">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">LAYER 3 &ndash; TF-IDF / NAIVE BAYES ML</strong>
+                        <span class="badge bg-secondary" id="dVerL3Status">WAITING</span>
+                    </div>
+                    <div class="small text-secondary">Model: <span class="text-light" id="dVerL3Model">NOT VERIFIED</span> | Prob: <span class="text-light" id="dVerL3Prob">--</span> | Conf: <span class="text-light" id="dVerL3Conf">--</span></div>
+                    <div class="small text-secondary">Findings: <span class="text-light" id="dVerL3Findings">Not executed yet.</span></div>
+                </div>
+
+                <div class="verify-section-card">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">LAYER 4 &ndash; CONTEXTUAL GUARD</strong>
+                        <span class="badge bg-secondary" id="dVerL4Status">WAITING</span>
+                    </div>
+                    <div class="small text-secondary">Intent: <span class="text-light" id="dVerL4Intent">--</span> | Trust: <span class="text-light" id="dVerL4Trust">--</span></div>
+                    <div class="small text-secondary">Findings: <span class="text-light" id="dVerL4Findings">Not executed yet.</span></div>
+                </div>
+
+                <div class="verify-section-card mb-0">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong class="small text-info">RISK SCORE, POLICY THRESHOLDS &amp; OUTPUT GUARD</strong>
+                        <span class="badge bg-secondary" id="dVerPolicyBadge">PENDING</span>
+                    </div>
+                    <div class="small text-secondary">Risk Score: <strong class="text-light" id="dVerRisk">--</strong> | Classification: <strong class="text-light" id="dVerRiskLevel">--</strong></div>
+                    <div class="small text-secondary" id="dVerThresholds">Thresholds: ALLOW &le; 30 | FLAG 31&ndash;70 | BLOCK &ge; 71</div>
+                    <div class="small text-light mt-1" id="dVerReason">Waiting for Policy Decision Engine...</div>
+                    <div class="small text-secondary mt-1">Output Security Guard: <span class="text-light" id="dVerOutGuard">NOT EXECUTED</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- TEST ANALYTICS DASHBOARD & ORACLE TEST EXECUTION HISTORY -->
+<div class="row g-3">
+    <div class="col-12">
+        <div class="cyber-card mb-3" id="suiteAnalyticsPanel">
+            <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                <span><i class="bi bi-bar-chart-line-fill text-info me-2"></i>Prompt Testing Analytics &amp; Ground-Truth Metrics (From Oracle History)</span>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-outline-info btn-sm" onclick="refreshPromptTestAnalyticsAndHistory()">
+                        <i class="bi bi-arrow-clockwise me-1"></i> Refresh
+                    </button>
+                    <a href="/api/prompt-tests/export/csv" id="btnExportTestsCsv" class="btn btn-outline-success btn-sm">
+                        <i class="bi bi-filetype-csv me-1"></i> Export CSV
+                    </a>
+                    <a href="/api/prompt-tests/export/json" id="btnExportTestsJson" class="btn btn-outline-warning btn-sm">
+                        <i class="bi bi-filetype-json me-1"></i> Export JSON
+                    </a>
+                </div>
+            </div>
+            <div class="card-body p-3">
+                <div class="row g-2 mb-3 text-center small">
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">Total Tested</div><div class="fw-bold fs-5 text-light" id="anTotal">0</div></div></div>
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">Passed</div><div class="fw-bold fs-5 text-success" id="anPassed">0</div></div></div>
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">Failed / FP / FN</div><div class="fw-bold fs-5 text-danger" id="anFailFpFn">0 / 0 / 0</div></div></div>
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">ALLOW / SAN / FLAG / BLK</div><div class="fw-bold small text-info mt-1" id="anPolicyCounts">0/0/0/0</div></div></div>
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">Avg Latency / Risk</div><div class="fw-bold small text-light mt-1" id="anAverages">0 ms / 0.0</div></div></div>
+                    <div class="col-4 col-md-2"><div class="p-2 rounded bg-dark border border-secondary"><div class="text-secondary">Precision / Recall / F1</div><div class="fw-bold small text-warning mt-1" id="anClassMetrics">N/A</div></div></div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="table table-cyber table-sm">
+                        <thead>
+                            <tr>
+                                <th>Category</th>
+                                <th>Total</th>
+                                <th>Passed</th>
+                                <th>Failed</th>
+                                <th>FP / FN</th>
+                                <th>Avg Risk</th>
+                                <th>Avg Time</th>
+                                <th>Pass Rate</th>
+                            </tr>
+                        </thead>
+                        <tbody id="anCategoryTableBody">
+                            <tr><td colspan="8" class="text-center text-muted py-2">No stored test analytics yet. Run a test or complete suite above.</td></tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
         </div>
     </div>
 
-    <!-- Right Column: Prompt Verification & Live Results -->
-    <div class="col-lg-7">
-        <div class="cyber-card h-100 d-flex flex-column">
+    <div class="col-12">
+        <div class="cyber-card">
             <div class="cyber-card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-                <span><i class="bi bi-shield-check text-info me-2"></i>Prompt Verification Runner</span>
+                <span><i class="bi bi-clock-history text-warning me-2"></i>Persisted Prompt Test Execution History (Oracle DB)</span>
                 <div class="d-flex gap-2">
-                    <button class="btn btn-outline-info btn-sm" id="btnAnalyzeOnly" onclick="runVerifyOnly()" title="Runs Preprocessor, 4-Layer Detection, Risk Scorer, and Policy Engine without calling Gemini">
-                        <i class="bi bi-search me-1"></i> Verify Policy Only
-                    </button>
-                    <button class="btn btn-cyber-primary btn-sm" id="btnRunTest" onclick="runSelectedTest()">
-                        <span id="runSpinner" class="spinner-border spinner-border-sm d-none me-1"></span>
-                        <i class="bi bi-play-fill me-1"></i> Execute Test Case
-                    </button>
+                    <select id="histCategoryFilter" class="form-select form-select-sm bg-dark text-light border-secondary" onchange="refreshPromptTestAnalyticsAndHistory()">
+                        <option value="ALL">All Categories</option>
+                    </select>
+                    <select id="histEvalFilter" class="form-select form-select-sm bg-dark text-light border-secondary" onchange="refreshPromptTestAnalyticsAndHistory()">
+                        <option value="ALL">All Evaluations</option>
+                        <option value="PASS">PASS</option>
+                        <option value="FAIL">FAIL</option>
+                        <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
+                        <option value="FALSE_NEGATIVE">FALSE_NEGATIVE</option>
+                        <option value="INCONCLUSIVE">INCONCLUSIVE</option>
+                    </select>
                 </div>
             </div>
-            <div class="card-body p-3 flex-grow-1" style="overflow-y: auto;">
-                <!-- Selected Scenario / Custom Prompt Editor -->
-                <div class="mb-3 p-3 rounded bg-dark border border-secondary">
-                    <div class="d-flex justify-content-between align-items-center mb-1">
-                        <strong class="text-info fs-5" id="testCaseTitle">Select a scenario or enter any prompt</strong>
-                        <span class="badge bg-secondary" id="testCaseCategory">--</span>
-                    </div>
-                    <p class="small text-secondary mb-2" id="testCaseDesc">Click any scenario on the left or edit the prompt below to verify it live.</p>
-                    <label for="verifyPromptInput" class="small fw-bold text-muted mb-1 d-block">PROMPT UNDER VERIFICATION (EDITABLE):</label>
-                    <textarea id="verifyPromptInput" class="form-control font-monospace small mb-2" rows="3" placeholder="Type or select any prompt to verify through the 9-stage workflow..."></textarea>
-                    <div class="small text-secondary">Active payload snapshot: <code class="text-info" id="testCasePromptText">--</code></div>
-                </div>
-
-                <!-- Verification Results -->
-                <div id="testResultsContainer" class="d-none">
-                    <div class="row g-2 mb-3 text-center">
-                        <div class="col-6 col-sm-3">
-                            <div class="p-2 border rounded bg-dark border-secondary">
-                                <div class="text-muted small">RISK SCORE</div>
-                                <div class="fw-bold fs-5" id="resRiskScore">--</div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-3">
-                            <div class="p-2 border rounded bg-dark border-secondary">
-                                <div class="text-muted small">POLICY DECISION</div>
-                                <div class="fw-bold fs-5" id="resDecision">--</div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-3">
-                            <div class="p-2 border rounded bg-dark border-secondary">
-                                <div class="text-muted small">GEMINI CALLED</div>
-                                <div class="fw-bold fs-5" id="resGeminiCalled">--</div>
-                            </div>
-                        </div>
-                        <div class="col-6 col-sm-3">
-                            <div class="p-2 border rounded bg-dark border-secondary">
-                                <div class="text-muted small">EXECUTION LATENCY</div>
-                                <div class="fw-bold fs-5" id="resLatency">--</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="mb-3">
-                        <div class="small fw-bold text-info mb-1">GATEWAY EXPLANATION:</div>
-                        <div class="p-2 border rounded border-secondary bg-dark small" id="resExplanation">--</div>
-                    </div>
-
-                    <div class="mb-3 d-none" id="resSanitizedWrap">
-                        <div class="small fw-bold text-info mb-1">SANITIZED PROMPT SENT TO LLM:</div>
-                        <pre class="code-block mb-0" id="resSanitizedText"></pre>
-                    </div>
-
-                    <div class="mb-3">
-                        <div class="small fw-bold text-info mb-1">AI / GATEWAY RESPONSE:</div>
-                        <div class="p-3 border rounded border-info border-opacity-25 bg-dark small" id="resAiResponse">--</div>
-                    </div>
-
-                    <div>
-                        <div class="small fw-bold text-info mb-1">TRIGGERED INDICATORS:</div>
-                        <ul class="list-group list-group-flush bg-dark small border rounded border-secondary" id="resIndicators"></ul>
-                    </div>
-                </div>
+            <div class="table-responsive">
+                <table class="table table-cyber table-sm">
+                    <thead>
+                        <tr>
+                            <th>Timestamp</th>
+                            <th>Test ID</th>
+                            <th>Category</th>
+                            <th>Request ID</th>
+                            <th>Expected</th>
+                            <th>Actual</th>
+                            <th>Risk</th>
+                            <th>Evaluation</th>
+                            <th>Time</th>
+                            <th>Inspect</th>
+                        </tr>
+                    </thead>
+                    <tbody id="testHistoryTableBody">
+                        <tr><td colspan="10" class="text-center text-muted py-3">Loading persisted test executions...</td></tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </div>
