@@ -84,9 +84,17 @@ def test_live_oracle_11g_xe_non_destructive_integration():
     assert "error" not in after, f"Oracle log query failed: {after}"
     assert after["total_records"] == 0
 
-    # 4. Read existing stats, logs, and rules safely
+    # 4. Read existing stats, logs, and rules safely + verify strict category sum balance
     stats = mgr.get_dashboard_stats()
     assert "total_requests" in stats
+    assert stats["accounting_balanced"] is True
+    assert (
+        stats["allowed_requests"]
+        + stats["sanitized_requests"]
+        + stats["flagged_requests"]
+        + stats["blocked_requests"]
+        + stats["other_requests"]
+    ) == stats["total_requests"]
     rules = mgr.get_detection_rules()
     assert len(rules) >= 1
 

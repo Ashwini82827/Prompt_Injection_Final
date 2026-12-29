@@ -1029,10 +1029,11 @@ def get_output_logs_endpoint():
 @api_bp.route("/stats", methods=["GET"])
 @require_api_key
 def get_stats_endpoint():
-    """Retrieves dashboard statistics from Oracle."""
+    """Retrieves dashboard statistics and backend-computed rates from Oracle."""
+    from core.oracle_db import enrich_dashboard_stats_rates
 
-    stats = current_app.oracle_db.get_dashboard_stats()
-    return jsonify(stats)
+    stats = dict(current_app.oracle_db.get_dashboard_stats() or {})
+    return jsonify(enrich_dashboard_stats_rates(stats))
 
 
 # -----------------------------------------------------------------------------
@@ -1917,12 +1918,12 @@ def update_settings_endpoint():
         current_app.gemini_service.timeout_ms = gemini_timeout_ms
     if hasattr(current_app, "ai_analyzer"):
         current_app.ai_analyzer.model = gemini_model
+    if hasattr(current_app, "output_guard"):
+        current_app.output_guard.default_policy = output_sec_policy
 
     # Persist to Oracle APPLICATION_CONFIG (best-effort; values formatted as strings)
     persisted_keys = 0
     for k, v in updates.items():
-        if k in ("MAX_CONTENT_LENGTH",):
-            continue
         str_val = ",".join(v) if isinstance(v, list) else ("true" if v is True else ("false" if v is False else str(v)))
         try:
             if current_app.oracle_db.update_config(k, str_val):

@@ -115,6 +115,11 @@ def test_oracle_manager_crud_stats_and_rollback_safety(monkeypatch):
     mgr.get_security_logs(page=1, per_page=10, date_from="invalid; DROP TABLE")
     assert not any("TO_DATE(:date_from" in q[0] for q in state["queries"])
 
+    # Empty config value clears optional row instead of inserting Oracle NULL
+    state["queries"].clear()
+    assert mgr.update_config("SMTP_FROM_EMAIL", "") is True
+    assert any("DELETE FROM APPLICATION_CONFIG" in q[0] for q in state["queries"])
+
     # Context manager rollback / cleanup on exception
     with pytest.raises(RuntimeError):
         with mgr.connection() as _:

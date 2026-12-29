@@ -82,7 +82,7 @@ def create_app():
             persisted_cfg = oracle_db.get_all_config()
             int_keys = {
                 "THRESHOLD_ALLOW_MAX", "THRESHOLD_FLAG_MAX", "THRESHOLD_BLOCK_MIN",
-                "RATE_LIMIT_PER_MINUTE", "GEMINI_TIMEOUT_MS", "SMTP_PORT",
+                "RATE_LIMIT_PER_MINUTE", "MAX_CONTENT_LENGTH", "GEMINI_TIMEOUT_MS", "SMTP_PORT",
                 "SESSION_LIFETIME_MINUTES",
             }
             bool_keys = {

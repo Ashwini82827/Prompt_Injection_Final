@@ -172,16 +172,18 @@ class InMemoryAuditOracle:
         }
 
     def get_dashboard_stats(self):
+        from core.oracle_db import enrich_dashboard_stats_rates
         total = len(self.requests)
-        allows = sum(1 for r in self.requests if r["policy_decision"] == "ALLOW")
-        sanitizes = sum(
-            1
-            for r in self.requests
-            if r["policy_decision"] == "SANITIZE"
-            or "SANITIZED" in r["sanitization_status"]
-        )
+        allows = sum(1 for r in self.requests if r["policy_decision"] in ("ALLOW", "ALLOW_APPROVED"))
+        approved = sum(1 for r in self.requests if r["policy_decision"] == "ALLOW_APPROVED")
+        sanitizes = sum(1 for r in self.requests if r["policy_decision"] == "SANITIZE")
         flags = sum(1 for r in self.requests if r["policy_decision"] == "FLAG")
-        blocks = sum(1 for r in self.requests if r["policy_decision"] == "BLOCK")
+        blocks = sum(1 for r in self.requests if r["policy_decision"] in ("BLOCK", "REJECTED"))
+        rejected = sum(1 for r in self.requests if r["policy_decision"] == "REJECTED")
+        other = sum(
+            1 for r in self.requests
+            if r["policy_decision"] not in ("ALLOW", "ALLOW_APPROVED", "SANITIZE", "FLAG", "BLOCK", "REJECTED")
+        )
         gem_calls = sum(1 for r in self.requests if r["gemini_called"])
         avg_risk = (
             round(sum(r["risk_score"] for r in self.requests) / total, 2)
@@ -192,12 +194,15 @@ class InMemoryAuditOracle:
         for r in self.requests:
             if r["risk_level"] in risk_dist:
                 risk_dist[r["risk_level"]] += 1
-        return {
+        return enrich_dashboard_stats_rates({
             "total_requests": total,
             "allowed_requests": allows,
+            "approved_requests": approved,
             "sanitized_requests": sanitizes,
             "flagged_requests": flags,
             "blocked_requests": blocks,
+            "rejected_requests": rejected,
+            "other_requests": other,
             "gemini_calls": gem_calls,
             "average_risk_score": avg_risk,
             "decision_distribution": {
@@ -219,7 +224,7 @@ class InMemoryAuditOracle:
             if total
             else [],
             "recent_requests": self.requests[:8],
-        }
+        })
 
     def get_detection_rules(self):
         return self.rules

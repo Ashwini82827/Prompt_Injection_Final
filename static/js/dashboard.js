@@ -52,12 +52,15 @@ async function refreshDashboardStats() {
             );
         }
 
-        // 1. Update KPI Counters & Live Posture Ratios
+        // 1. Update KPI Counters & Backend-Computed Posture Ratios
         const total = Number(stats.total_requests || 0);
         const allow = Number(stats.allowed_requests || 0);
+        const approved = Number(stats.approved_requests || 0);
         const san = Number(stats.sanitized_requests || 0);
         const flag = Number(stats.flagged_requests || 0);
         const block = Number(stats.blocked_requests || 0);
+        const rejected = Number(stats.rejected_requests || 0);
+        const other = Number(stats.other_requests || 0);
 
         document.getElementById('kpiTotal').textContent = total;
         document.getElementById('kpiAllow').textContent = allow;
@@ -68,15 +71,36 @@ async function refreshDashboardStats() {
         document.getElementById('kpiGemini').textContent = stats.gemini_calls || 0;
         document.getElementById('kpiAvgRisk').textContent = (stats.average_risk_score || 0).toFixed(1);
 
-        const interceptPct = total > 0 ? ((flag + block) / total) * 100 : 0;
-        const safePct = total > 0 ? ((allow + san) / total) * 100 : 0;
+        const totalSub = document.getElementById('kpiTotalSub');
+        if (totalSub) {
+            totalSub.innerHTML = other > 0
+                ? `<i class="bi bi-shield-check me-1"></i>Prompts Processed (${other} other)`
+                : '<i class="bi bi-shield-check me-1"></i>Prompts Processed';
+        }
+        const allowSub = document.getElementById('kpiAllowSub');
+        if (allowSub) {
+            allowSub.innerHTML = approved > 0
+                ? `<i class="bi bi-send-check me-1"></i>Safe + ${approved} Approved`
+                : '<i class="bi bi-send-check me-1"></i>Safe to Gemini';
+        }
+        const blockSub = document.getElementById('kpiBlockSub');
+        if (blockSub) {
+            blockSub.innerHTML = rejected > 0
+                ? `<i class="bi bi-shield-x me-1"></i>Pre-Flight + ${rejected} Rejected`
+                : '<i class="bi bi-shield-x me-1"></i>Stopped Pre-Flight';
+        }
+
+        const interceptCount = Number(stats.interception_count ?? (flag + block));
+        const safePassCount = Number(stats.safe_pass_count ?? (allow + san));
+        const interceptPct = Number(stats.threat_interception_rate ?? 0);
+        const safePct = Number(stats.safe_execution_pass_rate ?? 0);
         const irEl = document.getElementById('dashInterceptRate');
         const irBar = document.getElementById('dashInterceptBar');
         const spEl = document.getElementById('dashSafePassRate');
         const spBar = document.getElementById('dashSafePassBar');
-        if (irEl) irEl.textContent = `${interceptPct.toFixed(1)}% (${flag + block} / ${total})`;
+        if (irEl) irEl.textContent = `${interceptPct.toFixed(1)}% (${interceptCount} / ${total})`;
         if (irBar) irBar.style.width = `${Math.min(100, interceptPct).toFixed(1)}%`;
-        if (spEl) spEl.textContent = `${safePct.toFixed(1)}% (${allow + san} / ${total})`;
+        if (spEl) spEl.textContent = `${safePct.toFixed(1)}% (${safePassCount} / ${total})`;
         if (spBar) spBar.style.width = `${Math.min(100, safePct).toFixed(1)}%`;
 
         const updEl = document.getElementById('dashLastUpdated');

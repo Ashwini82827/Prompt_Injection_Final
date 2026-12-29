@@ -206,3 +206,32 @@ def test_python_sdk_and_secret_free_backup_recovery(isolated_app, isolated_clien
     assert isolated_app.oracle_db.get_all_config()["THRESHOLD_ALLOW_MAX"] == "25"
     rule_map = {r["id"]: r["is_enabled"] for r in isolated_app.oracle_db.get_detection_rules()}
     assert rule_map["RULE_SYS_OVERRIDE_01"] is False
+
+
+def test_external_ai_app_example_end_to_end(isolated_app, monkeypatch, capsys):
+    """Verify examples/external_ai_app.py executes cleanly against a live Flask HTTP server."""
+    import threading
+    from werkzeug.serving import make_server
+    import examples.external_ai_app as ext_app
+
+    isolated_app.config["TESTING"] = False
+    isolated_app.config["GATEWAY_API_KEY"] = "ext-demo-test-key"
+
+    server = make_server("127.0.0.1", 0, isolated_app, threaded=True)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        monkeypatch.setenv("GATEWAY_URL", f"http://127.0.0.1:{port}")
+        monkeypatch.setenv("GATEWAY_API_KEY", "ext-demo-test-key")
+        ext_app.main()
+        captured = capsys.readouterr().out
+        assert "Gateway Health: HEALTHY" in captured
+        assert "Decision : ALLOW" in captured
+        assert "Decision : SANITIZE" in captured
+        assert "Decision : BLOCK" in captured
+        assert "Gemini=False" in captured
+    finally:
+        server.shutdown()
+        server.server_close()

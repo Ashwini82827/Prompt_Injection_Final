@@ -51,6 +51,44 @@ if _use_thick and os.path.exists(_instant_client_dir):
 # ORACLE DATABASE MANAGER
 # ============================================================
 
+def enrich_dashboard_stats_rates(stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute exact backend posture rates and decision reconciliation on dashboard stats."""
+    total = int(stats.get("total_requests") or 0)
+    allows = int(stats.get("allowed_requests") or 0)
+    sanitizes = int(stats.get("sanitized_requests") or 0)
+    flags = int(stats.get("flagged_requests") or 0)
+    blocks = int(stats.get("blocked_requests") or 0)
+    approved = int(stats.get("approved_requests") or 0)
+    rejected = int(stats.get("rejected_requests") or 0)
+
+    categorized = allows + sanitizes + flags + blocks
+    if "other_requests" in stats and stats["other_requests"] is not None:
+        other = int(stats["other_requests"])
+    else:
+        other = max(0, total - categorized)
+
+    interception_count = flags + blocks
+    safe_pass_count = allows + sanitizes
+
+    stats["approved_requests"] = approved
+    stats["rejected_requests"] = rejected
+    stats["other_requests"] = other
+    stats["interception_count"] = interception_count
+    stats["safe_pass_count"] = safe_pass_count
+    stats["threat_interception_rate"] = round((interception_count / total) * 100, 1) if total > 0 else 0.0
+    stats["safe_execution_pass_rate"] = round((safe_pass_count / total) * 100, 1) if total > 0 else 0.0
+    stats["accounting_balanced"] = (categorized + other) == total
+    dist = dict(stats.get("decision_distribution") or {})
+    dist.setdefault("ALLOW", allows)
+    dist.setdefault("SANITIZE", sanitizes)
+    dist.setdefault("FLAG", flags)
+    dist.setdefault("BLOCK", blocks)
+    if other > 0:
+        dist["OTHER"] = other
+    stats["decision_distribution"] = dist
+    return stats
+
+
 class OracleDatabaseManager:
     """
     Oracle Database Manager for Prompt Injection Security Gateway.
@@ -772,7 +810,8 @@ class OracleDatabaseManager:
 
     def update_config(self, config_key: str,
                       config_value: str) -> bool:
-        """Update or insert an application configuration."""
+        """Update or insert an application configuration (clears optional empty string safely for Oracle NOT NULL)."""
+        str_val = "" if config_value is None else str(config_value)
 
         try:
 
@@ -780,36 +819,43 @@ class OracleDatabaseManager:
 
                 with conn.cursor() as cursor:
 
-                    cursor.execute("""
-                        MERGE INTO APPLICATION_CONFIG target
-                        USING (
-                            SELECT :config_key AS CONFIG_KEY
-                            FROM DUAL
-                        ) source
-                        ON (
-                            target.CONFIG_KEY = source.CONFIG_KEY
+                    if str_val == "":
+                        # Oracle treats '' as NULL on NOT NULL CONFIG_VALUE; remove empty optional override instead.
+                        cursor.execute(
+                            "DELETE FROM APPLICATION_CONFIG WHERE CONFIG_KEY = :config_key",
+                            {"config_key": config_key},
                         )
-
-                        WHEN MATCHED THEN
-                            UPDATE SET
-                                target.CONFIG_VALUE = :config_value,
-                                target.UPDATED_AT = CURRENT_TIMESTAMP
-
-                        WHEN NOT MATCHED THEN
-                            INSERT (
-                                CONFIG_KEY,
-                                CONFIG_VALUE,
-                                DESCRIPTION
+                    else:
+                        cursor.execute("""
+                            MERGE INTO APPLICATION_CONFIG target
+                            USING (
+                                SELECT :config_key AS CONFIG_KEY
+                                FROM DUAL
+                            ) source
+                            ON (
+                                target.CONFIG_KEY = source.CONFIG_KEY
                             )
-                            VALUES (
-                                :config_key,
-                                :config_value,
-                                'Updated by application'
-                            )
-                    """, {
-                        "config_key": config_key,
-                        "config_value": str(config_value)
-                    })
+
+                            WHEN MATCHED THEN
+                                UPDATE SET
+                                    target.CONFIG_VALUE = :config_value,
+                                    target.UPDATED_AT = CURRENT_TIMESTAMP
+
+                            WHEN NOT MATCHED THEN
+                                INSERT (
+                                    CONFIG_KEY,
+                                    CONFIG_VALUE,
+                                    DESCRIPTION
+                                )
+                                VALUES (
+                                    :config_key,
+                                    :config_value,
+                                    'Updated by application'
+                                )
+                        """, {
+                            "config_key": config_key,
+                            "config_value": str_val,
+                        })
 
                 conn.commit()
 
@@ -1227,11 +1273,19 @@ class OracleDatabaseManager:
         stats = {
             "total_requests": 0,
             "allowed_requests": 0,
+            "approved_requests": 0,
             "flagged_requests": 0,
             "blocked_requests": 0,
+            "rejected_requests": 0,
             "sanitized_requests": 0,
+            "other_requests": 0,
             "average_risk_score": 0.0,
             "gemini_calls": 0,
+            "interception_count": 0,
+            "safe_pass_count": 0,
+            "threat_interception_rate": 0.0,
+            "safe_execution_pass_rate": 0.0,
+            "accounting_balanced": True,
             "decision_distribution": {
                 "ALLOW": 0,
                 "SANITIZE": 0,
@@ -1254,7 +1308,7 @@ class OracleDatabaseManager:
 
                 with conn.cursor() as cursor:
 
-                    # Overall statistics.
+                    # Overall statistics across mutually-exclusive final decision buckets.
                     cursor.execute("""
                         SELECT
                             COUNT(*),
@@ -1264,7 +1318,7 @@ class OracleDatabaseManager:
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
-                                CASE WHEN POLICY_DECISION = 'ALLOW'
+                                CASE WHEN POLICY_DECISION IN ('ALLOW', 'ALLOW_APPROVED')
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
@@ -1272,16 +1326,28 @@ class OracleDatabaseManager:
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
-                                CASE WHEN POLICY_DECISION = 'BLOCK'
+                                CASE WHEN POLICY_DECISION IN ('BLOCK', 'REJECTED')
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
-                                CASE
-                                    WHEN POLICY_DECISION = 'SANITIZE'
-                                    OR SANITIZATION_STATUS
-                                    LIKE '%SANITIZED%'
-                                    THEN 1 ELSE 0
-                                END
+                                CASE WHEN POLICY_DECISION = 'SANITIZE'
+                                THEN 1 ELSE 0 END
+                            ),
+                            SUM(
+                                CASE WHEN POLICY_DECISION = 'ALLOW_APPROVED'
+                                THEN 1 ELSE 0 END
+                            ),
+                            SUM(
+                                CASE WHEN POLICY_DECISION = 'REJECTED'
+                                THEN 1 ELSE 0 END
+                            ),
+                            SUM(
+                                CASE WHEN POLICY_DECISION IS NULL
+                                    OR POLICY_DECISION NOT IN (
+                                        'ALLOW', 'ALLOW_APPROVED', 'SANITIZE',
+                                        'FLAG', 'BLOCK', 'REJECTED'
+                                    )
+                                THEN 1 ELSE 0 END
                             )
                         FROM SECURITY_REQUESTS
                     """)
@@ -1290,33 +1356,16 @@ class OracleDatabaseManager:
 
                     if row:
 
-                        stats["total_requests"] = int(
-                            row[0] or 0
-                        )
-
-                        stats["average_risk_score"] = round(
-                            float(row[1] or 0), 2
-                        )
-
-                        stats["gemini_calls"] = int(
-                            row[2] or 0
-                        )
-
-                        stats["allowed_requests"] = int(
-                            row[3] or 0
-                        )
-
-                        stats["flagged_requests"] = int(
-                            row[4] or 0
-                        )
-
-                        stats["blocked_requests"] = int(
-                            row[5] or 0
-                        )
-
-                        stats["sanitized_requests"] = int(
-                            row[6] or 0
-                        )
+                        stats["total_requests"] = int(row[0] or 0)
+                        stats["average_risk_score"] = round(float(row[1] or 0), 2)
+                        stats["gemini_calls"] = int(row[2] or 0)
+                        stats["allowed_requests"] = int(row[3] or 0)
+                        stats["flagged_requests"] = int(row[4] or 0)
+                        stats["blocked_requests"] = int(row[5] or 0)
+                        stats["sanitized_requests"] = int(row[6] or 0)
+                        stats["approved_requests"] = int(row[7] or 0) if len(row) > 7 else 0
+                        stats["rejected_requests"] = int(row[8] or 0) if len(row) > 8 else 0
+                        stats["other_requests"] = int(row[9] or 0) if len(row) > 9 else 0
 
                     stats["decision_distribution"] = {
                         "ALLOW": stats["allowed_requests"],
@@ -1324,6 +1373,7 @@ class OracleDatabaseManager:
                         "FLAG": stats["flagged_requests"],
                         "BLOCK": stats["blocked_requests"]
                     }
+                    enrich_dashboard_stats_rates(stats)
 
                     # Risk-level distribution.
                     cursor.execute("""
@@ -1349,7 +1399,7 @@ class OracleDatabaseManager:
                             ) AS HOUR_BLOCK,
                             COUNT(*),
                             SUM(
-                                CASE WHEN POLICY_DECISION = 'BLOCK'
+                                CASE WHEN POLICY_DECISION IN ('BLOCK', 'REJECTED')
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
@@ -1357,7 +1407,7 @@ class OracleDatabaseManager:
                                 THEN 1 ELSE 0 END
                             ),
                             SUM(
-                                CASE WHEN POLICY_DECISION = 'ALLOW'
+                                CASE WHEN POLICY_DECISION IN ('ALLOW', 'ALLOW_APPROVED', 'SANITIZE')
                                 THEN 1 ELSE 0 END
                             )
                         FROM SECURITY_REQUESTS
