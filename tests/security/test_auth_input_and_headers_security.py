@@ -71,3 +71,21 @@ def test_path_traversal_sanitized_in_upload(isolated_client):
     data = res.get_json()
     assert ".." not in data["filename"]
     assert "/" not in data["filename"]
+
+
+def test_http_security_headers_cookie_flags_and_secret_hardening(isolated_client, isolated_app):
+    from config import Config
+    import wsgi
+
+    assert Config.SECRET_KEY != "change-this-secret"
+    assert len(Config.SECRET_KEY) >= 32
+    assert isolated_app.config.get("SESSION_COOKIE_HTTPONLY") is True
+    assert isolated_app.config.get("SESSION_COOKIE_SAMESITE") == "Lax"
+    assert wsgi.application is not None
+
+    resp = isolated_client.get("/dashboard")
+    assert resp.status_code == 200
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+    assert resp.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert "Permissions-Policy" in resp.headers

@@ -1,6 +1,7 @@
 
 
 import os
+import secrets
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -8,15 +9,33 @@ load_dotenv()
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
+def _resolve_secret_key() -> str:
+    """Resolve Flask SECRET_KEY without falling back to predictable static literals."""
+    placeholders = {"", "change-this-secret", "replace-with-strong-random-hex-secret"}
+    for env_name in ("SECRET_KEY", "JWT_SECRET_KEY"):
+        candidate = (os.getenv(env_name) or "").strip()
+        if candidate and candidate not in placeholders:
+            return candidate
+    return secrets.token_hex(32)
+
+
 class Config:
     """Central configuration for Prompt Injection Security Gateway."""
 
-    # Flask settings
-    SECRET_KEY = os.getenv("SECRET_KEY", "change-this-secret")
-    FLASK_ENV = os.getenv("FLASK_ENV", "development")
-    DEBUG = os.getenv("FLASK_DEBUG", "1") == "1"
+    # Flask settings (fail-closed debug in production)
+    SECRET_KEY = _resolve_secret_key()
+    FLASK_ENV = os.getenv("FLASK_ENV", "development").strip()
+    DEBUG = (
+        os.getenv("FLASK_DEBUG", "0") == "1"
+        and FLASK_ENV.lower() != "production"
+    )
     PORT = int(os.getenv("GATEWAY_PORT", "5000"))
     SESSION_LIFETIME_MINUTES = int(os.getenv("SESSION_LIFETIME_MINUTES", "120"))
+    SESSION_COOKIE_HTTPONLY = True
+    SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_COOKIE_SECURE = os.getenv(
+        "SESSION_COOKIE_SECURE", "false"
+    ).lower() in ("true", "1", "yes")
 
     # Gateway API & Admin Security
     GATEWAY_API_KEY = os.getenv("GATEWAY_API_KEY", "")

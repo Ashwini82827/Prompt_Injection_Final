@@ -216,6 +216,18 @@ def create_app():
         if not request.path.startswith("/api/") and not request.path.startswith("/static/"):
             ensure_browser_session()
 
+    # Apply defensive HTTP security headers on every response
+    @app.after_request
+    def _apply_security_headers(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy",
+            "geolocation=(), microphone=(), camera=()",
+        )
+        return response
+
     # Global Template Context Processor
     @app.context_processor
     def inject_system_status():

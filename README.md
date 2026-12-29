@@ -65,6 +65,7 @@ User / Client App / File Upload
 ```
 Prompt_Injection_Gateway/
 ├── app.py                      # Flask application factory and server entry point
+├── wsgi.py                     # Production WSGI entry point (Gunicorn / Waitress)
 ├── config.py                   # Environment config & safe masked config serializer
 ├── requirements.txt            # Python dependencies
 ├── .env.example                # Safe environment template (no secrets)
@@ -211,12 +212,18 @@ sqlplus gateway_user/<password>@localhost:1521/XE @init.sql
 
 ## 7. Running the Application
 
+### Local Demonstration Server
 Start the Flask server on the configured `GATEWAY_PORT` (`5000`):
 ```powershell
 cd c:\Users\HP\Desktop\Prompt_Injection_Gateway
 .\.venv\Scripts\python.exe app.py
 ```
 Open in your browser: **http://127.0.0.1:5000**
+
+### Production Deployment Readiness
+1. Copy `.env.example` to `.env`, set `FLASK_ENV=production`, `FLASK_DEBUG=0`, `SESSION_COOKIE_SECURE=true` (behind HTTPS), and strong random `SECRET_KEY`, `GATEWAY_API_KEY`, `ADMIN_PASSWORD`, and `ADMIN_API_KEY`.
+2. Serve `wsgi:application` using a WSGI server that supports threaded/async connections for `/api/events/<request_id>` SSE streaming (for example `gunicorn -w 1 --threads 8 -b 0.0.0.0:5000 wsgi:application` on Linux, or `waitress-serve --port=5000 wsgi:application` on Windows).
+3. Place Nginx/TLS in front with `proxy_buffering off;` so real-time Server-Sent Events stream without buffering, and connect to a reachable Oracle Database instance (local XE on VM or Oracle Cloud DB).
 
 ---
 
@@ -225,7 +232,7 @@ Open in your browser: **http://127.0.0.1:5000**
 1. **Operations Dashboard (`/dashboard`):** Live operational health cards (`/api/health` for Gateway, Oracle, and Gemini), KPI cards covering all four policy decisions (`ALLOW`, `SANITIZE`, `FLAG`, `BLOCK`), Gemini API calls & avg risk, 3 Chart.js visualizations, recent requests table with **View Full Logs**, and direct links to **Test Playground** & **AI Guard** (Detection Rules management is kept off the dashboard).
 2. **AI Chat & Security Guard (`/chat`):** Real Gemini chat protected pre-flight, synchronized **OpenAI Guard** Dual-Panel Real-Time SSE Execution Tracker (Left: 12 backend stages; Right: A–G security verification) + trace history inspector, 12-format file upload inspector (with local Tesseract & Gemini Vision OCR), and guarded web search assist.
 3. **Security Audit Logs (`/logs`):** Searchable, date-range filterable, paginated Oracle logs (`SECURITY_REQUESTS`), detail modal, CSV/JSON exports, and Admin-only log clearing.
-4. **Detection Rules (`/rules`):** View all 65 Layer 1 rules + structural rules, edit rule severity/weight/description, inspect regex patterns, sync to Oracle, and enable/disable rules (Admin required).
+4. **Detection Rules (`/rules`):** Internal rule-engine viewer & admin editor accessible via **Settings → Manage Detection Rules** (kept off the main Operations Dashboard). View all 65 Layer 1 rules + structural rules, edit rule severity/weight/description, inspect regex patterns, sync to Oracle, and enable/disable rules (Admin required).
 5. **Approvals (`/approvals`):** Admin review queue for quarantined `FLAG` requests with explicit review reason input, duplicate/race-condition protection, mandatory fresh policy re-evaluation before Gemini forwarding, and `APPROVAL_AUDIT` history.
 6. **AI Tools (`/tools`):** Policy-gated `web_search`, `oracle_readonly`, `external_api`, and `code_analysis` (AST) workbench and execution logs.
 7. **Interactive Test Playground & Prompt Testing Suite (`/demo`):** Real-time SSE 12-stage Execution Tracker + Verification panels, 25-case built-in test library across 10 categories, custom prompt runner, **Verify Policy Only**, **Run Individual Test**, **Run Complete Suite**, expected-vs-actual evaluation (`PASS`/`FAIL`/`FALSE_POSITIVE`/`FALSE_NEGATIVE`/`INCONCLUSIVE`), Oracle test history analytics (`Precision`/`Recall`/`F1`/`FPR`/`FNR`), and CSV/JSON exports.
@@ -321,5 +328,3 @@ Export non-secret `APPLICATION_CONFIG`, `DETECTION_RULES`, and log snapshots wit
 - Fine-tuned transformer classifier (e.g., DistilBERT / DeBERTa) running alongside Layer 3 TF-IDF+NB.
 - Centralized OpenTelemetry tracing and SIEM webhook streaming alongside SMTP notifications.
 - Multi-tenant API key quotas and per-application custom policy profiles in Oracle DB.
-# Prompt_final_newone
-# Prompt_final_newone

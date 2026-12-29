@@ -816,7 +816,7 @@ def gateway_endpoint():
             oracle_db.store_quarantined_prompt(
                 request_id=request_id,
                 raw_prompt=prompt,
-                secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
+                secret_key=current_app.config.get("SECRET_KEY") or Config.SECRET_KEY,
             )
     except Exception:
         oracle_logged = False
@@ -1296,7 +1296,7 @@ def approve_request_endpoint():
         if not stored_prompt or stored_prompt.startswith("[REDACTED_PROMPT_HASH_"):
             vault_fn = getattr(current_app.oracle_db, "retrieve_quarantined_prompt", None)
             if callable(vault_fn):
-                decrypted = vault_fn(request_id, current_app.config.get("SECRET_KEY", "change-this-secret"))
+                decrypted = vault_fn(request_id, current_app.config.get("SECRET_KEY") or Config.SECRET_KEY)
                 if decrypted:
                     stored_prompt = decrypted.strip()
 
@@ -2390,7 +2390,7 @@ def upload_file_endpoint():
             current_app.oracle_db.store_quarantined_prompt(
                 request_id=request_id,
                 raw_prompt=extracted_text,
-                secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
+                secret_key=current_app.config.get("SECRET_KEY") or Config.SECRET_KEY,
             )
     except Exception:
         oracle_logged = False
@@ -2753,7 +2753,7 @@ def _run_prompt_test_case(
             oracle_db.store_quarantined_prompt(
                 request_id=request_id,
                 raw_prompt=prompt,
-                secret_key=current_app.config.get("SECRET_KEY", "change-this-secret"),
+                secret_key=current_app.config.get("SECRET_KEY") or Config.SECRET_KEY,
             )
     except Exception:
         oracle_req_logged = False
