@@ -90,14 +90,11 @@ class PromptGatewayClient:
         prompt: str,
         conversation_id: Optional[str] = None,
         source_app: str = "PYTHON_SDK",
-        tool_assist: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Send prompt through full inline gateway enforcement and return policy + Gemini response."""
         body: Dict[str, Any] = {"prompt": prompt, "source_app": source_app}
         if conversation_id:
             body["conversation_id"] = conversation_id
-        if tool_assist:
-            body["tool_assist"] = tool_assist
         return self._request("POST", "/api/gateway", json=body)
 
     def upload_file(self, file_path: str) -> Dict[str, Any]:

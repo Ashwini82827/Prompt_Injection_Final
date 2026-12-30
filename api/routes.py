@@ -493,54 +493,8 @@ def gateway_endpoint():
     # Only an explicit ALLOW decision can reach Gemini.
     # -----------------------------------------------------------------
 
-    tool_assist = data.get("tool_assist") if isinstance(data.get("tool_assist"), dict) else None
-    tool_context_result = None
-
     if explicitly_allowed:
         effective_prompt_for_llm = decision.effective_prompt
-
-        # Optional Guarded Tool Enrichment before Gemini inference
-        if tool_assist and tool_assist.get("tool_name") and hasattr(current_app, "tool_manager"):
-            broker.emit(
-                request_id,
-                "DOWNSTREAM_EXEC",
-                "PROCESSING",
-                f"Validating guarded tool '{tool_assist.get('tool_name')}' before Gemini forwarding.",
-                next_destination="Google Gemini LLM",
-            )
-            t_res = current_app.tool_manager.execute_tool(
-                tool_name=str(tool_assist.get("tool_name") or "").strip(),
-                params=tool_assist.get("params") or {},
-                actor_ip=client_ip,
-                approved=bool(tool_assist.get("approved", False)),
-            )
-            tool_context_result = t_res
-            if not t_res.get("success"):
-                explicitly_allowed = False
-                gemini_called = False
-                response_status = t_res.get("status", "TOOL_BLOCKED")
-                ai_response_text = f"[GUARDED TOOL BLOCKED] {t_res.get('error', 'Tool execution denied.')}"
-                broker.emit(
-                    request_id,
-                    "DOWNSTREAM_EXEC",
-                    "BLOCKED",
-                    ai_response_text,
-                    metadata={"gemini_called": False, "tool_blocked": True, "tool_status": response_status},
-                )
-                broker.emit(
-                    request_id,
-                    "OUTPUT_GUARD",
-                    "SKIPPED",
-                    "Skipped because guarded tool execution was blocked prior to Gemini inference.",
-                )
-            else:
-                effective_prompt_for_llm = (
-                    f"{decision.effective_prompt}\n\n"
-                    f"[VERIFIED GUARDED TOOL OUTPUT ({t_res.get('tool_name')})]:\n"
-                    f"{json.dumps(t_res.get('result'), default=str)[:2000]}"
-                )
-
-    if explicitly_allowed:
 
         history = []
 
@@ -734,7 +688,7 @@ def gateway_endpoint():
             metadata={"checked": False, "reason": "PENDING_APPROVAL"},
         )
 
-    elif not tool_context_result or tool_context_result.get("success", True):
+    else:
         response_status = "BLOCKED_BY_POLICY"
         sanitization_status = (
             "SANITIZED_NOT_FORWARDED"
@@ -940,7 +894,6 @@ def gateway_endpoint():
             "layer4_is_educational": decision.detection_result.layer4_is_educational,
             "ai_analysis": decision.ai_analysis_result,
         },
-        "tool_result": tool_context_result,
         "execution_time_ms": execution_time_ms
     })
 
@@ -1875,12 +1828,6 @@ def update_settings_endpoint():
     bool_map = {
         "auto_approve_flagged": "AUTO_APPROVE_FLAGGED",
         "privacy_log_full_prompt": "PRIVACY_LOG_FULL_PROMPT",
-        "tools_enabled": "TOOLS_ENABLED",
-        "tool_web_search_enabled": "TOOL_WEB_SEARCH_ENABLED",
-        "tool_oracle_readonly_enabled": "TOOL_ORACLE_READONLY_ENABLED",
-        "tool_external_api_enabled": "TOOL_EXTERNAL_API_ENABLED",
-        "tool_code_analysis_enabled": "TOOL_CODE_ANALYSIS_ENABLED",
-        "tool_require_approval": "TOOL_REQUIRE_APPROVAL",
         "notifications_enabled": "NOTIFICATIONS_ENABLED",
         "smtp_use_tls": "SMTP_USE_TLS",
         "smtp_use_ssl": "SMTP_USE_SSL",
@@ -1893,16 +1840,6 @@ def update_settings_endpoint():
             if not isinstance(data[json_k], bool):
                 return jsonify({"error": "Bad Request", "message": f"{json_k} must be a boolean."}), 400
             updates[cfg_k] = data[json_k]
-
-    if "allowed_external_api_domains" in data:
-        doms = data["allowed_external_api_domains"]
-        if isinstance(doms, str):
-            doms = [d.strip().lower() for d in doms.split(",") if d.strip()]
-        elif isinstance(doms, list):
-            doms = [str(d).strip().lower() for d in doms if str(d).strip()]
-        else:
-            return jsonify({"error": "Bad Request", "message": "allowed_external_api_domains must be list or comma string."}), 400
-        updates["ALLOWED_EXTERNAL_API_DOMAINS"] = doms
 
     current_app.config.update(updates)
 
@@ -1939,59 +1876,7 @@ def update_settings_endpoint():
 
 
 # -----------------------------------------------------------------------------
-# 10C. Guarded AI Tools Endpoints (/api/tools, /api/tools/run, /api/tools/logs)
-# -----------------------------------------------------------------------------
-
-@api_bp.route("/tools", methods=["GET"])
-@require_api_key
-def list_tools_endpoint():
-    """List registered guarded AI tools, permissions, and approval requirements."""
-    return jsonify({"tools": current_app.tool_manager.list_tools()})
-
-
-@api_bp.route("/tools/run", methods=["POST"])
-@rate_limit(60, use_config=True)
-@require_api_key
-@require_admin
-def run_tool_endpoint():
-    """Execute one of the registered guarded AI tools through policy gates."""
-    data = request.get_json(silent=True) or {}
-    tool_name = str(data.get("tool_name") or "").strip()
-    params = data.get("params") or {}
-    approved = bool(data.get("approved", False))
-    actor_ip = request.remote_addr or "127.0.0.1"
-
-    result = current_app.tool_manager.execute_tool(
-        tool_name=tool_name,
-        params=params,
-        actor_ip=actor_ip,
-        approved=approved,
-    )
-    status_tag = result.get("status", "")
-    if result.get("success"):
-        http_code = 200
-    elif status_tag in ("PERMISSION_DENIED", "APPROVAL_REQUIRED", "BLOCKED_BY_POLICY", "SSRF_OR_ALLOWLIST_BLOCKED", "OUTPUT_INJECTION_BLOCKED", "INVALID_TEMPLATE"):
-        http_code = 403
-    elif status_tag in ("INVALID_INPUT", "UNKNOWN_TOOL", "SYNTAX_ERROR"):
-        http_code = 400
-    elif status_tag == "TIMEOUT":
-        http_code = 504
-    else:
-        http_code = 502
-    return jsonify(result), http_code
-
-
-@api_bp.route("/tools/logs", methods=["GET"])
-@require_api_key
-@require_admin
-def get_tool_logs_endpoint():
-    """Return recent guarded AI tool execution logs."""
-    limit = _safe_int(request.args.get("limit"), 50, 1, 200)
-    return jsonify({"logs": current_app.tool_manager.get_execution_logs(limit=limit)})
-
-
-# -----------------------------------------------------------------------------
-# 10D. Email & Notifications Endpoints (/api/notifications/*)
+# 10C. Email & Notifications Endpoints (/api/notifications/*)
 # -----------------------------------------------------------------------------
 
 @api_bp.route("/notifications/status", methods=["GET"])

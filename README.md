@@ -84,7 +84,6 @@ Prompt_Injection_Gateway/
 │   ├── gemini_service.py       # Google GenAI SDK wrapper with retries, timeouts, model failover & OCR
 │   ├── oracle_db.py            # Oracle DB manager (12 tables, parameterized SQL, vault, RBAC)
 │   ├── file_analyzer.py        # Safe 12-format extractor + magic-byte validation + OCR
-│   ├── tool_gateway.py         # Guarded AI tools (web_search, oracle_readonly, external_api, AST)
 │   ├── email_service.py        # Optional SMTP alerting with validation & deduplication
 │   ├── output_guard.py         # AI output security inspector (REDACT / BLOCK / FLAG / ALLOW)
 │   ├── execution_events.py     # Real-time per-request SSE Execution Event Broker (12 canonical stages)
@@ -98,15 +97,14 @@ Prompt_Injection_Gateway/
 ├── web/
 │   └── routes.py               # Flask web page routes
 ├── templates/
-│   ├── base.html               # Shared cyber layout, 8-page navbar, Admin Login modal & CSRF helper
+│   ├── base.html               # Shared cyber layout, 6-link navbar, Admin Login modal & CSRF helper
 │   ├── dashboard.html          # Operational KPIs, Chart.js charts & recent requests
-│   ├── chat.html               # AI Chat, file upload, tool assist & live telemetry pane
+│   ├── chat.html               # AI Chat, file upload & live synchronized SSE telemetry pane
 │   ├── logs.html               # Searchable/filterable Oracle security logs + CSV/JSON export
 │   ├── rules.html              # Layer 1/2 detection rule viewer, toggles & Oracle sync
 │   ├── approvals.html          # Admin quarantine review queue & APPROVAL_AUDIT history
-│   ├── tools.html              # Guarded AI tools workbench & TOOL_EXECUTIONS audit logs
-│   ├── settings.html           # Config thresholds, SMTP alerts, RBAC users & live DB/API pings
-│   └── demo.html               # Animated 8-stage workflow diagram (above) + Prompt Verifier (below)
+│   ├── settings.html           # Config thresholds, SMTP alerts, admin password & live DB/API pings
+│   └── demo.html               # Real-time 12-stage SSE Playground & Prompt Testing suite
 ├── static/
 │   ├── css/style.css           # Cyber defense dark UI styles & workflow animations
 │   └── js/                     # chat.js, dashboard.js, demo.js, logs.js
@@ -186,7 +184,7 @@ Prompt_Injection_Gateway/
 ## 6. Oracle Database Setup
 
 ### Automatic Initialization (Default)
-On startup, `app.py` calls `OracleDatabaseManager.init_database()`, non-destructively verifying/creating all 12 tables and seeding the 65 detection rules, default `APPLICATION_CONFIG`, and default `GATEWAY_USERS` admin account (using PBKDF2-HMAC-SHA256 hashing).
+On startup, `app.py` calls `OracleDatabaseManager.init_database()`, non-destructively verifying/creating all 11 core tables and seeding the 65 detection rules, default `APPLICATION_CONFIG`, and default `GATEWAY_USERS` admin account (using PBKDF2-HMAC-SHA256 hashing).
 
 ### Manual Initialization (`init.sql`)
 To initialize a clean schema manually via SQL\*Plus:
@@ -198,15 +196,14 @@ sqlplus gateway_user/<password>@localhost:1521/XE @init.sql
 1. `SECURITY_REQUESTS` — Prompt interceptions, risk scores, decisions, Gemini flags, latency
 2. `CHAT_HISTORY` — Conversation messages (`user` / `model` / `GATEWAY_SECURITY_SHIELD`)
 3. `DETECTION_RULES` — Enable/disable rule flags, weights, severities, and patterns
-4. `APPLICATION_CONFIG` — Runtime thresholds, model, rate limit, tool & SMTP settings
-5. `TOOL_EXECUTIONS` — Guarded AI tool invocation audit records
-6. `NOTIFICATION_LOGS` — SMTP notification delivery logs
-7. `GATEWAY_USERS` — RBAC user accounts (`ADMIN`, `ANALYST`, `VIEWER`) with PBKDF2 hashes
-8. `APPROVAL_AUDIT` — Administrator approval/rejection history and re-evaluation telemetry
-9. `QUARANTINED_VAULT` — Encrypted storage for `FLAG` prompts when full logging is disabled
-10. `RATE_LIMIT_BUCKETS` — Optional Oracle-backed shared sliding-window rate limits
-11. `OUTPUT_SECURITY_LOGS` — Separate AI output security audit events (credential leaks, system disclosure, unsafe commands)
-12. `PROMPT_TEST_RESULTS` — Prompt Testing execution history, expected-vs-actual evaluation, risk breakdown, duration & timestamps
+4. `APPLICATION_CONFIG` — Runtime thresholds, model, rate limit, upload limit & SMTP settings
+5. `NOTIFICATION_LOGS` — SMTP notification delivery logs
+6. `GATEWAY_USERS` — Admin account credentials with PBKDF2-HMAC-SHA256 hashes
+7. `APPROVAL_AUDIT` — Administrator approval/rejection history and re-evaluation telemetry
+8. `QUARANTINED_VAULT` — Encrypted storage for `FLAG` prompts when full logging is disabled
+9. `RATE_LIMIT_BUCKETS` — Optional Oracle-backed shared sliding-window rate limits
+10. `OUTPUT_SECURITY_LOGS` — Separate AI output security audit events (credential leaks, system disclosure, unsafe commands)
+11. `PROMPT_TEST_RESULTS` — Prompt Testing execution history, expected-vs-actual evaluation, risk breakdown, duration & timestamps
 
 ---
 
@@ -230,13 +227,12 @@ Open in your browser: **http://127.0.0.1:5000**
 ## 8. Web Pages & Features
 
 1. **Operations Dashboard (`/dashboard`):** Live operational health cards (`/api/health` for Gateway, Oracle, and Gemini), KPI cards covering all four policy decisions (`ALLOW`, `SANITIZE`, `FLAG`, `BLOCK`), Gemini API calls & avg risk, 3 Chart.js visualizations, recent requests table with **View Full Logs**, and direct links to **Test Playground** & **AI Guard** (Detection Rules management is kept off the dashboard).
-2. **AI Chat & Security Guard (`/chat`):** Real Gemini chat protected pre-flight, synchronized **OpenAI Guard** Dual-Panel Real-Time SSE Execution Tracker (Left: 12 backend stages; Right: A–G security verification) + trace history inspector, 12-format file upload inspector (with local Tesseract & Gemini Vision OCR), and guarded web search assist.
+2. **AI Chat & Security Guard (`/chat`):** Real Gemini chat protected pre-flight, synchronized **OpenAI Guard** Dual-Panel Real-Time SSE Execution Tracker (Left: 12 backend stages; Right: A–G security verification) + trace history inspector, and 12-format file upload inspector (with local Tesseract & Gemini Vision OCR).
 3. **Security Audit Logs (`/logs`):** Searchable, date-range filterable, paginated Oracle logs (`SECURITY_REQUESTS`), detail modal, CSV/JSON exports, and Admin-only log clearing.
 4. **Detection Rules (`/rules`):** Internal rule-engine viewer & admin editor accessible via **Settings → Manage Detection Rules** (kept off the main Operations Dashboard). View all 65 Layer 1 rules + structural rules, edit rule severity/weight/description, inspect regex patterns, sync to Oracle, and enable/disable rules (Admin required).
 5. **Approvals (`/approvals`):** Admin review queue for quarantined `FLAG` requests with explicit review reason input, duplicate/race-condition protection, mandatory fresh policy re-evaluation before Gemini forwarding, and `APPROVAL_AUDIT` history.
-6. **AI Tools (`/tools`):** Policy-gated `web_search`, `oracle_readonly`, `external_api`, and `code_analysis` (AST) workbench and execution logs.
-7. **Interactive Test Playground & Prompt Testing Suite (`/demo`):** Real-time SSE 12-stage Execution Tracker + Verification panels, 25-case built-in test library across 10 categories, custom prompt runner, **Verify Policy Only**, **Run Individual Test**, **Run Complete Suite**, expected-vs-actual evaluation (`PASS`/`FAIL`/`FALSE_POSITIVE`/`FALSE_NEGATIVE`/`INCONCLUSIVE`), Oracle test history analytics (`Precision`/`Recall`/`F1`/`FPR`/`FNR`), and CSV/JSON exports.
-8. **Settings (`/settings`):** Live Oracle & Gemini ping tests, threshold/limit editors, guarded tool toggles, SMTP alerts, password rotation, and RBAC account creation.
+6. **Interactive Test Playground & Prompt Testing Suite (`/demo`):** Real-time SSE 12-stage Execution Tracker + Verification panels, 25-case built-in test library across 10 categories, custom prompt runner, **Verify Policy Only**, **Run Individual Test**, **Run Complete Suite**, expected-vs-actual evaluation (`PASS`/`FAIL`/`FALSE_POSITIVE`/`FALSE_NEGATIVE`/`INCONCLUSIVE`), Oracle test history analytics (`Precision`/`Recall`/`F1`/`FPR`/`FNR`), and CSV/JSON exports.
+7. **Settings (`/settings`):** Live Oracle & Gemini ping tests, threshold/limit editors, optional SMTP alerts, and administrator password update.
 
 ---
 
@@ -264,7 +260,6 @@ All `/api/*` routes (except `/api/auth/status`, `/api/auth/login`, `/api/auth/lo
 | `POST` | `/api/rules/toggle`, `/api/rules/update`, `/api/rules/sync` | Toggle, edit weight/severity/desc, or sync rules to Oracle | **Admin Required** |
 | `GET` / `POST` | `/api/approvals`, `/api/approve`, `/api/reject` | Review quarantined `FLAG` requests (re-evaluates on approve) | **Admin Required** |
 | `GET` / `POST` | `/api/settings` | View masked config / persist permitted settings | Read: Session / Write: **Admin** |
-| `GET` / `POST` | `/api/tools`, `/api/tools/run`, `/api/tools/logs` | List / execute guarded AI tools / view tool logs | Run & Logs: **Admin Required** |
 | `GET` / `POST` | `/api/notifications/*` | SMTP config status, history, connection/test send | History & Test: **Admin Required** |
 | `POST` | `/api/logs/clear` | Clear `SECURITY_REQUESTS` & `CHAT_HISTORY` | **Admin + Confirmation** |
 | `POST` | `/api/auth/login`, `/logout`, `/users`, `/change-password` | Session login, RBAC management, password rotation | Users & Rotate: **Admin** |

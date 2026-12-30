@@ -8,7 +8,7 @@
         <div>
             <h2 class="fw-bold mb-1"><i class="bi bi-gear-fill text-info me-2"></i>Gateway Settings &amp; Security Controls</h2>
             <p class="text-secondary small mb-0">
-                Inspect Oracle &amp; Gemini diagnostics, configure risk thresholds, tool permissions, and admin security (persisted in Oracle DB; secrets remain strictly in <code>.env</code>).
+                Inspect Oracle &amp; Gemini diagnostics, configure risk thresholds, output policy, and admin security (persisted in Oracle DB; secrets remain strictly in <code>.env</code>).
             </p>
         </div>
         <div class="d-flex gap-2 flex-wrap">
@@ -308,58 +308,6 @@
                 </div>
             </div>
         </div>
-
-        <div class="cyber-card">
-            <div class="cyber-card-header d-flex justify-content-between align-items-center">
-                <span><i class="bi bi-tools text-info me-2"></i>Guarded AI Tool Permissions</span>
-                <span class="badge {% if safe_config.tools_enabled %}bg-success{% else %}bg-danger{% endif %}" id="toolsMasterBadge">
-                    {% if safe_config.tools_enabled %}MASTER ON{% else %}MASTER OFF{% endif %}
-                </span>
-            </div>
-            <div class="card-body p-3">
-                <div class="row g-2 small mb-2">
-                    <div class="col-sm-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolsEnabledCheck" {% if safe_config.tools_enabled %}checked{% endif %}>
-                            <label class="form-check-label fw-bold text-info" for="toolsEnabledCheck">Master Tools Switch</label>
-                        </div>
-                    </div>
-                    <div class="col-sm-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolRequireApprovalCheck" {% if safe_config.tool_require_approval %}checked{% endif %}>
-                            <label class="form-check-label fw-bold text-warning" for="toolRequireApprovalCheck">Require Approval Gate</label>
-                        </div>
-                    </div>
-                </div>
-                <hr class="border-secondary my-2">
-                <div class="row g-2 small">
-                    <div class="col-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolWebSearchCheck" {% if safe_config.tool_web_search_enabled %}checked{% endif %}>
-                            <label class="form-check-label" for="toolWebSearchCheck">Web Search</label>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolOracleReadonlyCheck" {% if safe_config.tool_oracle_readonly_enabled %}checked{% endif %}>
-                            <label class="form-check-label" for="toolOracleReadonlyCheck">Oracle Read-Only</label>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolExternalApiCheck" {% if safe_config.tool_external_api_enabled %}checked{% endif %}>
-                            <label class="form-check-label" for="toolExternalApiCheck">Allowlisted API</label>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="toolCodeAnalysisCheck" {% if safe_config.tool_code_analysis_enabled %}checked{% endif %}>
-                            <label class="form-check-label" for="toolCodeAnalysisCheck">Static Code AST</label>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
     </div>
 </div>
 {% endblock %}
@@ -385,12 +333,6 @@
             output_security_policy: document.getElementById('outputSecurityPolicySelect').value,
             auto_approve_flagged: document.getElementById('autoApproveCheck').checked,
             privacy_log_full_prompt: document.getElementById('privacyLogCheck').checked,
-            tools_enabled: document.getElementById('toolsEnabledCheck').checked,
-            tool_require_approval: document.getElementById('toolRequireApprovalCheck').checked,
-            tool_web_search_enabled: document.getElementById('toolWebSearchCheck').checked,
-            tool_oracle_readonly_enabled: document.getElementById('toolOracleReadonlyCheck').checked,
-            tool_external_api_enabled: document.getElementById('toolExternalApiCheck').checked,
-            tool_code_analysis_enabled: document.getElementById('toolCodeAnalysisCheck').checked,
             notifications_enabled: document.getElementById('notificationsEnabledCheck').checked,
             smtp_host: document.getElementById('smtpHostInput').value.trim(),
             smtp_port: parseInt(document.getElementById('smtpPortInput').value || '587', 10),
@@ -414,15 +356,9 @@
                 const allowBadge = document.getElementById('allowRangeBadge');
                 const flagBadge = document.getElementById('flagRangeBadge');
                 const blockBadge = document.getElementById('blockRangeBadge');
-                const toolsBadge = document.getElementById('toolsMasterBadge');
                 if (allowBadge) allowBadge.textContent = `0 – ${allowMax}`;
                 if (flagBadge) flagBadge.textContent = `${allowMax + 1} – ${flagMax}`;
                 if (blockBadge) blockBadge.textContent = `${blockMin} – 100`;
-                if (toolsBadge) {
-                    const toolsOn = document.getElementById('toolsEnabledCheck').checked;
-                    toolsBadge.className = `badge ${toolsOn ? 'bg-success' : 'bg-danger'}`;
-                    toolsBadge.textContent = toolsOn ? 'MASTER ON' : 'MASTER OFF';
-                }
                 showToast('Settings saved and persisted in Oracle DB.', 'success');
             } else {
                 showToast(data.message || data.error || 'Failed to save settings (Admin login required).', 'error');

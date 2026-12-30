@@ -12,7 +12,6 @@ class InMemoryAuditOracle:
         self.requests = []
         self.chat_messages = []
         self.config_store = {}
-        self.tool_executions = []
         self.notifications = []
         self.users = {}
         self.approval_audit = []
@@ -404,24 +403,6 @@ class InMemoryAuditOracle:
         self.chat_messages.clear()
         return True
 
-    def log_tool_execution(self, execution_id, tool_name, actor_ip, status, policy_decision, input_summary, output_summary, is_approved=True, execution_time_ms=0.0):
-        self.tool_executions.insert(0, {
-            "execution_id": execution_id,
-            "timestamp": "2026-12-07 12:00:00",
-            "tool_name": tool_name,
-            "actor_ip": actor_ip,
-            "status": status,
-            "policy_decision": policy_decision,
-            "input_summary": input_summary,
-            "output_summary": output_summary,
-            "is_approved": is_approved,
-            "execution_time_ms": execution_time_ms,
-        })
-        return True
-
-    def get_tool_executions(self, limit=50):
-        return self.tool_executions[:limit]
-
     def log_notification(self, notification_id, event_type, request_id, recipient, subject, status, error_message=None):
         self.notifications.insert(0, {
             "notification_id": notification_id,
@@ -534,7 +515,6 @@ def isolated_app():
     app.config["TESTING"] = True
     app.config["NOTIFICATIONS_ENABLED"] = False
     app.oracle_db = InMemoryAuditOracle()
-    app.tool_manager.oracle_db = app.oracle_db
     app.email_service.oracle_db = app.oracle_db
     app.ai_analyzer.client = None
     app.gemini_service.api_key = "test_mocked_gemini_key_0000"

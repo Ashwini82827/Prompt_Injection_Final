@@ -99,40 +99,6 @@ class Config:
         "OUTPUT_SECURITY_POLICY", "REDACT"
     ).strip().upper()
 
-    # Guarded AI Tool Permissions & Allowlists
-    TOOLS_ENABLED = os.getenv(
-        "TOOLS_ENABLED", "true"
-    ).lower() in ("true", "1", "yes")
-
-    TOOL_WEB_SEARCH_ENABLED = os.getenv(
-        "TOOL_WEB_SEARCH_ENABLED", "true"
-    ).lower() in ("true", "1", "yes")
-
-    TOOL_ORACLE_READONLY_ENABLED = os.getenv(
-        "TOOL_ORACLE_READONLY_ENABLED", "true"
-    ).lower() in ("true", "1", "yes")
-
-    TOOL_EXTERNAL_API_ENABLED = os.getenv(
-        "TOOL_EXTERNAL_API_ENABLED", "true"
-    ).lower() in ("true", "1", "yes")
-
-    TOOL_CODE_ANALYSIS_ENABLED = os.getenv(
-        "TOOL_CODE_ANALYSIS_ENABLED", "true"
-    ).lower() in ("true", "1", "yes")
-
-    TOOL_REQUIRE_APPROVAL = os.getenv(
-        "TOOL_REQUIRE_APPROVAL", "true"
-    ).lower() in ("true", "1", "yes")
-
-    ALLOWED_EXTERNAL_API_DOMAINS = [
-        d.strip().lower()
-        for d in os.getenv(
-            "ALLOWED_EXTERNAL_API_DOMAINS",
-            "api.github.com,en.wikipedia.org,httpbin.org"
-        ).split(",")
-        if d.strip()
-    ]
-
     # SMTP Email & Security Notifications
     NOTIFICATIONS_ENABLED = os.getenv(
         "NOTIFICATIONS_ENABLED", "false"
@@ -242,30 +208,6 @@ class Config:
             "admin_username": _val("ADMIN_USERNAME", cls.ADMIN_USERNAME),
             "admin_password_set": bool(
                 _val("ADMIN_PASSWORD", cls.ADMIN_PASSWORD)
-            ),
-
-            "tools_enabled": bool(_val("TOOLS_ENABLED", cls.TOOLS_ENABLED)),
-            "tool_web_search_enabled": bool(
-                _val("TOOL_WEB_SEARCH_ENABLED", cls.TOOL_WEB_SEARCH_ENABLED)
-            ),
-            "tool_oracle_readonly_enabled": bool(
-                _val("TOOL_ORACLE_READONLY_ENABLED", cls.TOOL_ORACLE_READONLY_ENABLED)
-            ),
-            "tool_external_api_enabled": bool(
-                _val("TOOL_EXTERNAL_API_ENABLED", cls.TOOL_EXTERNAL_API_ENABLED)
-            ),
-            "tool_code_analysis_enabled": bool(
-                _val("TOOL_CODE_ANALYSIS_ENABLED", cls.TOOL_CODE_ANALYSIS_ENABLED)
-            ),
-            "tool_require_approval": bool(
-                _val("TOOL_REQUIRE_APPROVAL", cls.TOOL_REQUIRE_APPROVAL)
-            ),
-
-            "allowed_external_api_domains": list(
-                _val(
-                    "ALLOWED_EXTERNAL_API_DOMAINS",
-                    cls.ALLOWED_EXTERNAL_API_DOMAINS
-                )
             ),
 
             "notifications_enabled": bool(

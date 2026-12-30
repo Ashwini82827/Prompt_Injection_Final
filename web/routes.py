@@ -48,14 +48,6 @@ def approvals_view():
         config=current_app.config
     )
 
-@web_bp.route("/tools")
-def tools_view():
-    """Renders guarded AI tools workbench & execution logs."""
-    return render_template(
-        "tools.html",
-        active_page="tools",
-        config=current_app.config
-    )
 
 @web_bp.route("/settings")
 def settings_view():

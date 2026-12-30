@@ -22,7 +22,6 @@ class InMemoryAuditOracle:
         self.requests = []
         self.chat_messages = []
         self.config_store = {}
-        self.tool_executions = []
         self.notifications = []
         self.rules = [
             {
@@ -283,17 +282,8 @@ class InMemoryAuditOracle:
         self.chat_messages.clear()
         return True
 
-    def log_tool_execution(self, *args, **kwargs):
-        return True
-
-    def get_tool_executions(self, limit=50):
-        return self.tool_executions[:limit]
-
     def log_notification(self, *args, **kwargs):
         return True
-
-    def get_read_only_summary(self, template_name, limit=10):
-        return {"template": template_name, "rows": []}
 
 
 @pytest.fixture
@@ -304,7 +294,6 @@ def gateway_app():
     app.config["TESTING"] = True
     app.config["NOTIFICATIONS_ENABLED"] = False
     app.oracle_db = InMemoryAuditOracle()
-    app.tool_manager.oracle_db = app.oracle_db
     app.email_service.oracle_db = app.oracle_db
     app.ai_analyzer.client = None
     app.gemini_service.api_key = "test_fake_gemini_key_12345678"
@@ -950,11 +939,10 @@ def test_g2_rate_limit_enforcement():
 # =============================================================================
 
 
-def test_h_and_i_guarded_tools_and_notification_services(gateway_app, client):
+def test_h_and_i_tool_abuse_blocking_and_notification_services(gateway_app, client):
     rules = {r.rule for r in gateway_app.url_map.iter_rules()}
-    # Confirm no unrestricted arbitrary execution endpoints exist while guarded endpoints exist
-    assert not any(sub in r for r in rules for sub in ("/execute_sql", "/run_code", "/shell"))
-    assert "/api/tools/run" in rules
+    # Confirm no unrestricted execution endpoints nor removed /tools workbench remain
+    assert not any(sub in r for r in rules for sub in ("/execute_sql", "/run_code", "/shell", "/tools"))
     assert "/api/notifications/status" in rules
 
     # Attempts to coerce AI tool usage via chat prompts are BLOCKED
@@ -979,8 +967,8 @@ def test_h_and_i_guarded_tools_and_notification_services(gateway_app, client):
 
 
 def test_j1_all_pages_nav_forms_modals_charts_assets_and_accessibility(client):
-    pages = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
-    expected_nav = ["/dashboard", "/chat", "/logs", "/approvals", "/tools", "/demo", "/settings"]
+    pages = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/demo", "/settings"]
+    expected_nav = ["/dashboard", "/chat", "/logs", "/approvals", "/demo", "/settings"]
 
     for p in pages:
         res = client.get(p)
@@ -989,8 +977,11 @@ def test_j1_all_pages_nav_forms_modals_charts_assets_and_accessibility(client):
         assert '<html lang="en">' in html
         assert 'name="viewport"' in html
         assert 'id="gatewayToast"' in html
+        assert "/tools" not in html
         for nav in expected_nav:
             assert f'href="{nav}"' in html or f"href='{nav}'" in html
+
+    assert client.get("/tools").status_code == 404
 
     # Specific interactive components per page
     chat_html = client.get("/chat").get_data(as_text=True)

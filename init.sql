@@ -125,22 +125,9 @@ CREATE TABLE APPLICATION_CONFIG (
 );
 
 -- -----------------------------------------------------------------------------
--- Tables 5-10: Tool Executions, Notifications, RBAC Users, Audit, Vault & Limits
+-- Additional Tables: Notifications, RBAC Users, Audit, Vault & Rate Limits
 -- (Also auto-created non-destructively by OracleDatabaseManager.init_database())
 -- -----------------------------------------------------------------------------
-CREATE TABLE TOOL_EXECUTIONS (
-    EXECUTION_ID            VARCHAR2(64) PRIMARY KEY,
-    EXECUTED_AT             TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    TOOL_NAME               VARCHAR2(100) NOT NULL,
-    ACTOR_IP                VARCHAR2(64),
-    STATUS                  VARCHAR2(30) NOT NULL,
-    POLICY_DECISION         VARCHAR2(20) NOT NULL,
-    INPUT_SUMMARY           CLOB,
-    OUTPUT_SUMMARY          CLOB,
-    IS_APPROVED             NUMBER(1) DEFAULT 0,
-    EXECUTION_TIME_MS       NUMBER(10,2) DEFAULT 0
-);
-
 CREATE TABLE NOTIFICATION_LOGS (
     NOTIFICATION_ID         VARCHAR2(64) PRIMARY KEY,
     SENT_AT                 TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,

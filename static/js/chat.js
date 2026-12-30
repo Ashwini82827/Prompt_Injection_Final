@@ -647,15 +647,11 @@ async function handleSendPrompt(e) {
     try {
         await openEventStream(reqId);
 
-        const toolSelect = document.getElementById('chatToolAssistSelect');
         const payload = {
             request_id: reqId,
             prompt: promptText,
             conversation_id: activeConversationId
         };
-        if (toolSelect && toolSelect.value === 'web_search') {
-            payload.tool_assist = { tool_name: 'web_search', params: { query: promptText.slice(0, 200) } };
-        }
 
         const response = await gatewayFetch('/api/gateway', {
             method: 'POST',

@@ -335,22 +335,6 @@ class OracleDatabaseManager:
                 )
             """,
 
-            "TOOL_EXECUTIONS": """
-                CREATE TABLE TOOL_EXECUTIONS (
-                    EXECUTION_ID VARCHAR2(64) PRIMARY KEY,
-                    EXECUTED_AT TIMESTAMP
-                        DEFAULT CURRENT_TIMESTAMP NOT NULL,
-                    TOOL_NAME VARCHAR2(100) NOT NULL,
-                    ACTOR_IP VARCHAR2(64),
-                    STATUS VARCHAR2(30) NOT NULL,
-                    POLICY_DECISION VARCHAR2(20) NOT NULL,
-                    INPUT_SUMMARY CLOB,
-                    OUTPUT_SUMMARY CLOB,
-                    IS_APPROVED NUMBER(1) DEFAULT 0,
-                    EXECUTION_TIME_MS NUMBER(10,2) DEFAULT 0
-                )
-            """,
-
             "NOTIFICATION_LOGS": """
                 CREATE TABLE NOTIFICATION_LOGS (
                     NOTIFICATION_ID VARCHAR2(64) PRIMARY KEY,
@@ -711,16 +695,6 @@ class OracleDatabaseManager:
                 "RATE_LIMIT_PER_MINUTE",
                 str(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
                 "Maximum API requests allowed per IP per minute."
-            ),
-            (
-                "TOOLS_ENABLED",
-                os.getenv("TOOLS_ENABLED", "true"),
-                "Master switch for guarded AI tools."
-            ),
-            (
-                "TOOL_REQUIRE_APPROVAL",
-                os.getenv("TOOL_REQUIRE_APPROVAL", "true"),
-                "Require approval confirmation for sensitive AI tools."
             ),
             (
                 "NOTIFICATIONS_ENABLED",
@@ -2210,16 +2184,6 @@ class OracleDatabaseManager:
                 "Maximum API requests allowed per IP per minute."
             ),
             (
-                "TOOLS_ENABLED",
-                os.getenv("TOOLS_ENABLED", "true"),
-                "Master switch for guarded AI tools."
-            ),
-            (
-                "TOOL_REQUIRE_APPROVAL",
-                os.getenv("TOOL_REQUIRE_APPROVAL", "true"),
-                "Require approval confirmation for sensitive AI tools."
-            ),
-            (
                 "NOTIFICATIONS_ENABLED",
                 os.getenv("NOTIFICATIONS_ENABLED", "false"),
                 "Enable SMTP email alerting for security events."
@@ -2469,94 +2433,6 @@ class OracleDatabaseManager:
     # TOOL EXECUTION & NOTIFICATION LOGGING + SAFE QUERIES
     # ========================================================
 
-    def log_tool_execution(
-        self,
-        execution_id: str,
-        tool_name: str,
-        actor_ip: str,
-        status: str,
-        policy_decision: str,
-        input_summary: str,
-        output_summary: str,
-        is_approved: bool = True,
-        execution_time_ms: float = 0.0,
-    ) -> bool:
-        """Persist guarded AI tool execution trace in TOOL_EXECUTIONS."""
-        try:
-            with self.connection() as conn:
-                with conn.cursor() as cursor:
-                    cursor.execute("""
-                        INSERT INTO TOOL_EXECUTIONS (
-                            EXECUTION_ID, EXECUTED_AT, TOOL_NAME, ACTOR_IP,
-                            STATUS, POLICY_DECISION, INPUT_SUMMARY, OUTPUT_SUMMARY,
-                            IS_APPROVED, EXECUTION_TIME_MS
-                        ) VALUES (
-                            :eid, CURRENT_TIMESTAMP, :tname, :ip,
-                            :status, :decision, :in_sum, :out_sum,
-                            :approved, :ms
-                        )
-                    """, {
-                        "eid": execution_id,
-                        "tname": (tool_name or "")[:100],
-                        "ip": (actor_ip or "127.0.0.1")[:64],
-                        "status": (status or "COMPLETED")[:30],
-                        "decision": (policy_decision or "ALLOW")[:20],
-                        "in_sum": (input_summary or "")[:4000],
-                        "out_sum": (output_summary or "")[:8000],
-                        "approved": 1 if is_approved else 0,
-                        "ms": float(execution_time_ms),
-                    })
-                conn.commit()
-            return True
-        except Exception as e:
-            logger.warning("Failed to log tool execution to Oracle: %s", e)
-            return False
-
-    def get_tool_executions(self, limit: int = 50) -> List[Dict[str, Any]]:
-        limit = max(1, min(int(limit), 200))
-        try:
-            with self.connection() as conn:
-                with conn.cursor() as cursor:
-                    cursor.execute("""
-                        SELECT EXECUTION_ID, EXEC_TIME, TOOL_NAME, ACTOR_IP,
-                               STATUS, POLICY_DECISION, INPUT_SUMMARY, OUTPUT_SUMMARY,
-                               IS_APPROVED, EXECUTION_TIME_MS
-                        FROM (
-                            SELECT
-                                EXECUTION_ID,
-                                TO_CHAR(EXECUTED_AT, 'YYYY-MM-DD HH24:MI:SS') AS EXEC_TIME,
-                                TOOL_NAME,
-                                ACTOR_IP,
-                                STATUS,
-                                POLICY_DECISION,
-                                DBMS_LOB.SUBSTR(INPUT_SUMMARY, 400, 1) AS INPUT_SUMMARY,
-                                DBMS_LOB.SUBSTR(OUTPUT_SUMMARY, 400, 1) AS OUTPUT_SUMMARY,
-                                IS_APPROVED,
-                                EXECUTION_TIME_MS
-                            FROM TOOL_EXECUTIONS
-                            ORDER BY EXECUTED_AT DESC
-                        )
-                        WHERE ROWNUM <= :lim
-                    """, {"lim": limit})
-                    return [
-                        {
-                            "execution_id": str(r[0]),
-                            "timestamp": str(r[1] or ""),
-                            "tool_name": str(r[2] or ""),
-                            "actor_ip": str(r[3] or ""),
-                            "status": str(r[4] or ""),
-                            "policy_decision": str(r[5] or ""),
-                            "input_summary": str(r[6] or ""),
-                            "output_summary": str(r[7] or ""),
-                            "is_approved": bool(r[8]),
-                            "execution_time_ms": float(r[9] or 0.0),
-                        }
-                        for r in cursor.fetchall()
-                    ]
-        except Exception as e:
-            logger.warning("Could not query TOOL_EXECUTIONS: %s", e)
-            return []
-
     def log_notification(
         self,
         notification_id: str,
@@ -2679,69 +2555,6 @@ class OracleDatabaseManager:
         except Exception as e:
             logger.warning("Could not query OUTPUT_SECURITY_LOGS: %s", e)
             return []
-
-    def get_read_only_summary(self, template_name: str, limit: int = 10) -> Dict[str, Any]:
-        """Execute strictly allowlisted parameterized read-only Oracle queries (zero raw SQL)."""
-        limit = max(1, min(int(limit), 25))
-        tname = (template_name or "").strip().lower()
-        try:
-            with self.connection() as conn:
-                with conn.cursor() as cursor:
-                    if tname == "decision_counts":
-                        cursor.execute(
-                            "SELECT POLICY_DECISION, COUNT(*) FROM SECURITY_REQUESTS GROUP BY POLICY_DECISION"
-                        )
-                        return {
-                            "template": tname,
-                            "rows": [{"policy_decision": str(r[0]), "count": int(r[1])} for r in cursor.fetchall()],
-                        }
-                    if tname == "high_risk_requests":
-                        cursor.execute("""
-                            SELECT REQUEST_ID, RISK_SCORE, RISK_LEVEL, POLICY_DECISION
-                            FROM (
-                                SELECT REQUEST_ID, RISK_SCORE, RISK_LEVEL, POLICY_DECISION
-                                FROM SECURITY_REQUESTS
-                                WHERE RISK_SCORE >= 70
-                                ORDER BY REQUEST_TIMESTAMP DESC
-                            ) WHERE ROWNUM <= :lim
-                        """, {"lim": limit})
-                        return {
-                            "template": tname,
-                            "rows": [
-                                {"request_id": str(r[0]), "risk_score": float(r[1]), "risk_level": str(r[2]), "policy_decision": str(r[3])}
-                                for r in cursor.fetchall()
-                            ],
-                        }
-                    if tname == "rules_summary":
-                        cursor.execute(
-                            "SELECT RULE_CATEGORY, COUNT(*), SUM(CASE WHEN IS_ENABLED=1 THEN 1 ELSE 0 END) FROM DETECTION_RULES GROUP BY RULE_CATEGORY ORDER BY RULE_CATEGORY"
-                        )
-                        return {
-                            "template": tname,
-                            "rows": [
-                                {"category": str(r[0]), "total": int(r[1]), "enabled": int(r[2] or 0)}
-                                for r in cursor.fetchall()
-                            ],
-                        }
-                    if tname == "recent_requests":
-                        cursor.execute("""
-                            SELECT REQUEST_ID, SOURCE_APP, RISK_SCORE, POLICY_DECISION
-                            FROM (
-                                SELECT REQUEST_ID, SOURCE_APP, RISK_SCORE, POLICY_DECISION
-                                FROM SECURITY_REQUESTS
-                                ORDER BY REQUEST_TIMESTAMP DESC
-                            ) WHERE ROWNUM <= :lim
-                        """, {"lim": limit})
-                        return {
-                            "template": tname,
-                            "rows": [
-                                {"request_id": str(r[0]), "source_app": str(r[1]), "risk_score": float(r[2]), "policy_decision": str(r[3])}
-                                for r in cursor.fetchall()
-                            ],
-                        }
-                    return {"error": f"Unknown or disallowed query template: {tname}"}
-        except Exception as e:
-            return {"error": f"Oracle read-only query unavailable: {e}"}
 
     # ========================================================
     # CLEAR SECURITY LOGS

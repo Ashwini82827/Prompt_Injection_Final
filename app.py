@@ -14,7 +14,6 @@ from core.policy_engine import PolicyEngine
 from core.gemini_service import GeminiService
 from core.oracle_db import OracleDatabaseManager
 from core.file_analyzer import FileAnalyzer
-from core.tool_gateway import GuardedToolManager
 from core.email_service import EmailNotificationService
 from core.output_guard import OutputSecurityAnalyzer
 from core.execution_events import ExecutionEventBroker
@@ -87,8 +86,6 @@ def create_app():
             }
             bool_keys = {
                 "AUTO_APPROVE_FLAGGED", "PRIVACY_LOG_FULL_PROMPT",
-                "TOOLS_ENABLED", "TOOL_WEB_SEARCH_ENABLED", "TOOL_ORACLE_READONLY_ENABLED",
-                "TOOL_EXTERNAL_API_ENABLED", "TOOL_CODE_ANALYSIS_ENABLED", "TOOL_REQUIRE_APPROVAL",
                 "NOTIFICATIONS_ENABLED", "SMTP_USE_TLS", "SMTP_USE_SSL",
                 "NOTIFY_ON_BLOCK", "NOTIFY_ON_FLAG", "NOTIFY_ON_APPROVAL",
             }
@@ -166,12 +163,7 @@ def create_app():
         gemini_service=gemini_service,
     )
 
-    # 9. Initialize Guarded AI Tools & Email Notification Service
-    tool_manager = GuardedToolManager(
-        policy_engine=policy_engine,
-        oracle_db=oracle_db,
-        config_getter=lambda: app.config,
-    )
+    # 9. Initialize Email Notification Service, Output Guard & Execution Event Broker
     email_service = EmailNotificationService(
         oracle_db=oracle_db,
         config_getter=lambda: app.config,
@@ -190,7 +182,7 @@ def create_app():
     )
     event_broker = ExecutionEventBroker(max_traces=200)
 
-    logger.info("File Analyzer, Guarded Tool Manager, Email Service, Output Guard, and Execution Event Broker initialized.")
+    logger.info("File Analyzer, Email Service, Output Guard, and Execution Event Broker initialized.")
 
     # Attach services to Flask application
     app.oracle_db = oracle_db
@@ -201,7 +193,6 @@ def create_app():
     app.risk_scorer = risk_scorer
     app.policy_engine = policy_engine
     app.file_analyzer = file_analyzer
-    app.tool_manager = tool_manager
     app.email_service = email_service
     app.output_guard = output_guard
     app.event_broker = event_broker

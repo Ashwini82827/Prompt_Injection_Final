@@ -8,8 +8,8 @@ pytestmark = pytest.mark.ui
 
 
 def test_all_web_pages_navigation_responsive_and_404(isolated_client):
-    routes = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/tools", "/demo", "/settings"]
-    nav_targets = ["/dashboard", "/chat", "/logs", "/approvals", "/tools", "/demo", "/settings"]
+    routes = ["/", "/dashboard", "/chat", "/logs", "/rules", "/approvals", "/demo", "/settings"]
+    nav_targets = ["/dashboard", "/chat", "/logs", "/approvals", "/demo", "/settings"]
 
     for route in routes:
         res = isolated_client.get(route)
@@ -21,10 +21,12 @@ def test_all_web_pages_navigation_responsive_and_404(isolated_client):
         assert "navbar-expand-lg" in html
         assert "gatewayToast" in html
         assert "adminLoginModal" in html
+        assert "/tools" not in html
         for nav in nav_targets:
             assert nav in html
 
-    # Custom 404 handler
+    # Removed workbench & custom 404 handler
+    assert isolated_client.get("/tools").status_code == 404
     r_404 = isolated_client.get("/nonexistent-page-xyz")
     assert r_404.status_code == 404
     assert "404 - Page Not Found" in r_404.get_data(as_text=True)
@@ -133,14 +135,10 @@ def test_all_buttons_forms_modals_tables_and_charts_present(isolated_client):
     for token in ("testOracleConnection()", "testGeminiConnection()", "saveGatewaySettings()", "testSmtpConnection()", "autoApproveCheck", "privacyLogCheck"):
         assert token in settings
 
-    # Approvals & Tools pages
+    # Approvals page
     approvals = isolated_client.get("/approvals").get_data(as_text=True)
     for token in ("loadApprovals()", "approvalsTableBody", "approvalStatusFilter"):
         assert token in approvals
-
-    tools = isolated_client.get("/tools").get_data(as_text=True)
-    for token in ("runSelectedTool()", "toolSelect", "toolLogsBody", "registeredToolsBody"):
-        assert token in tools
 
 
 def test_static_js_css_served_no_hardcoded_api_keys_and_valid_js_syntax(isolated_client):
